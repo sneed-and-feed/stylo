@@ -3,8 +3,8 @@
 [![License: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)](https://creativecommons.org/publicdomain/zero/1.0/)
 [![Lean 4 Formalized](https://img.shields.io/badge/Lean_4-Theorems_2.1--2.7_Verified-brightgreen.svg)](formalization/OcclusionTriad.lean)
 [![Rust: no_std SIMD](https://img.shields.io/badge/Rust-no__std_AVX2%2FNEON-orange.svg)](rust/darksnail_tracker_rs)
-[![Pytest: 18/18 Passing](https://img.shields.io/badge/Referee_Suite-18%2F18_Passing-blue.svg)](tests/test_darksnail_tracker.py)
-[![Memory: < 2.0 MB SRAM](https://img.shields.io/badge/Heap_Working_Set-%3C_2.0_MB_SRAM-purple.svg)](#hardware-invariants)
+[![Pytest: 22/22 Passing](https://img.shields.io/badge/Tests-22%2F22_Passing-blue.svg)](#running-the-verification-suite)
+[![Memory: < 2.0 MB SRAM](https://img.shields.io/badge/Heap_Working_Set-%3C_2.0_MB_SRAM-purple.svg)](#hardware--architectural-invariants)
 
 **Stylo** (`darksnail vision`) is an ultra-high-speed, zero-neural-weight optical and infrared (EO/IR) video tracking engine designed for deterministic, sub-millisecond multi-target tracking on resource-constrained embedded and edge CPUs.
 
