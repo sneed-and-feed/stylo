@@ -1,4 +1,4 @@
-name: Cross-Platform CI, Rust SIMD Kernel & Release
+name: Cross-Platform CI, Rust Quad-SIMD Kernel & Release
 
 on:
   push:
@@ -9,11 +9,91 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  gfm-math-audit:
+    name: GFM KaTeX Math Compliance (22 Invariant Rules)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run 22-Rule GFM/KaTeX Linter & Studio JS Check
+        run: |
+          python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md
+          python -c "import pathlib, re, subprocess; html = pathlib.Path('studio/darksnail_tracker_studio.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script[^>]*>(.*?)</script>', html, flags=re.S); tmp = pathlib.Path('results/_ci_studio_check.js'); tmp.parent.mkdir(exist_ok=True); tmp.write_text('\n'.join(scripts), encoding='utf-8'); subprocess.run(['node', '--check', str(tmp)], check=True); tmp.unlink()"
+        shell: bash
+
+  lean-formal-verification:
+    name: Lean 4 Formal Verification (0 sorry, 0 warnings)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Verify OcclusionTriad.lean with lean-action
+        uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formalization
+
+  rust-quad-simd-and-c-header:
+    name: Rust #![no_std] Quad-SIMD Clippy, WASM32 & C99/C11/C++17 Header
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain & cross-targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,aarch64-apple-darwin,wasm32-unknown-unknown
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/darksnail_tracker_rs
+
+      - name: Run Clippy Across Quad-SIMD & no_std Targets
+        working-directory: rust/darksnail_tracker_rs
+        run: |
+          cargo clippy --release --all-targets -- -D warnings
+          cargo clippy --no-default-features --release --lib -- -D warnings
+          RUSTFLAGS="-C target-feature=+avx2,+fma" cargo clippy --release --lib -- -D warnings
+          cargo clippy --target aarch64-unknown-linux-gnu --release --lib -- -D warnings
+          cargo clippy --target aarch64-apple-darwin --release --lib -- -D warnings
+          cargo clippy --target wasm32-unknown-unknown --release --lib -- -D warnings
+          RUSTFLAGS="-C target-feature=+simd128" cargo clippy --target wasm32-unknown-unknown --release --lib -- -D warnings
+        shell: bash
+
+      - name: Run Cargo Unit Tests (SSE2 + AVX2/FMA) & WASM32 Builds
+        working-directory: rust/darksnail_tracker_rs
+        run: |
+          cargo test --release --verbose
+          RUSTFLAGS="-C target-feature=+avx2,+fma" cargo test --release --lib --verbose
+          cargo build --target wasm32-unknown-unknown --release
+          RUSTFLAGS="-C target-feature=+simd128" cargo build --target wasm32-unknown-unknown --release
+        shell: bash
+
+      - name: Verify C99, C11, and C++17 Header Compilation
+        run: |
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c rust/darksnail_tracker_rs/include/darksnail_tracker.h
+          gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c rust/darksnail_tracker_rs/include/darksnail_tracker.h
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ rust/darksnail_tracker_rs/include/darksnail_tracker.h
+        shell: bash
+
   test-matrix:
-    name: Rust C-ABI, Pytest, Gate-2 Challenge & Math Audit (${{ matrix.os }})
+    name: Rust C-ABI, Pytest (Native Required), GNC & BCM2712 Sim (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -21,20 +101,15 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            rust/darksnail_tracker_rs/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/darksnail_tracker_rs/Cargo.toml', 'rust/darksnail_tracker_rs/src/**') }}
+          workspaces: rust/darksnail_tracker_rs
 
       - name: Build & test #![no_std] Rust SIMD C-ABI kernel
         working-directory: rust/darksnail_tracker_rs
@@ -44,82 +119,89 @@ jobs:
         shell: bash
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
 
       - name: Install CPU PyTorch & Stylo dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip "setuptools>=77.0.3"
           if [ "${{ runner.os }}" = "macOS" ]; then
             pip install torch numpy scipy safetensors pytest
           else
             pip install --extra-index-url https://download.pytorch.org/whl/cpu torch numpy scipy safetensors pytest
           fi
-          pip install -e .
-        shell: bash
-
-      - name: Run GFM / KaTeX Math Compliance Audit (All 21 Rules)
-        run: python scripts/audit_gfm_math.py README.md
-        shell: bash
-
-      - name: Validate Tactical HTML Studio JavaScript Syntax
-        run: |
-          python -c "import pathlib, re, subprocess; html = pathlib.Path('studio/darksnail_tracker_studio.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script[^>]*>(.*?)</script>', html, flags=re.S); tmp = pathlib.Path('results/_ci_studio_check.js'); tmp.parent.mkdir(exist_ok=True); tmp.write_text('\n'.join(scripts), encoding='utf-8'); subprocess.run(['node', '--check', str(tmp)], check=True); tmp.unlink()"
+          pip install -e ".[dev]"
         shell: bash
 
       - name: Verify Native Rust C-ABI Bridge Auto-Detection
+        env:
+          TRIAD_REQUIRE_NATIVE: "1"
         run: |
-          python -c "from darksnail._tracker_native import is_available, NATIVE_LIB_PATH, _NATIVE_LIB; assert is_available(), 'Native Rust C-ABI bridge failed to load!'; print('Loaded native C-ABI:', NATIVE_LIB_PATH, 'Arena bytes:', _NATIVE_LIB.tracker_get_arena_size_bytes())"
+          python -c "from darksnail._tracker_native import is_available, NATIVE_LIB_PATH, _NATIVE_LIB; assert is_available(), 'Native Rust C-ABI bridge failed to load!'; sz = _NATIVE_LIB.tracker_get_arena_size_bytes(); assert sz == 677952, f'Unexpected arena size {sz}'; print('Loaded native C-ABI:', NATIVE_LIB_PATH, 'Arena bytes:', sz)"
         shell: bash
 
-      - name: Run Cross-Platform Pytest Verification Suite
-        run: pytest tests/test_darksnail_tracker.py -v
+      - name: Run Cross-Platform Pytest Verification Suite (Strict Native Required)
+        env:
+          TRIAD_REQUIRE_NATIVE: "1"
+        run: pytest tests/test_darksnail_tracker.py tests/test_stylo_6dof_gnc.py -v
+        shell: bash
+
+      - name: Run BCM2712 50M-Ref Cache Simulation & Static Allocator Audit
+        run: python scripts/verify_bcm2712_arena.py --no-write
         shell: bash
 
       - name: Run 5-Part Adversarial Gate-2 Challenge Suite
+        env:
+          TRIAD_REQUIRE_NATIVE: "1"
         run: python scripts/adversarial_gate_2_challenge.py
         shell: bash
 
       - name: Run 5-Scenario Tracker Benchmark & Monte Carlo Audit
         if: matrix.os == 'ubuntu-latest'
+        env:
+          TRIAD_REQUIRE_NATIVE: "1"
         run: python -m darksnail.tracker_benchmark
         shell: bash
 
       - name: Upload Native C-ABI Library & Benchmark Artifacts
-        uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v6
         with:
           name: stylo-${{ matrix.os }}-artifacts
           path: |
             rust/darksnail_tracker_rs/target/release/libdarksnail_tracker_rs.so
             rust/darksnail_tracker_rs/target/release/libdarksnail_tracker_rs.dylib
             rust/darksnail_tracker_rs/target/release/darksnail_tracker_rs.dll
+            rust/darksnail_tracker_rs/include/darksnail_tracker.h
             studio/darksnail_tracker_studio.html
             results/tracker_benchmark_results.json
             results/adversarial_gate_2_challenge.json
 
   publish-release:
     name: Publish GitHub Release Assets
-    needs: test-matrix
+    permissions:
+      contents: write
+    needs: [gfm-math-audit, lean-formal-verification, rust-quad-simd-and-c-header, test-matrix]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Build Python Wheel & Source Distribution
         run: |
-          python -m pip install --upgrade pip build
+          python -m pip install --upgrade pip build "setuptools>=77.0.3"
           python -m build
 
       - name: Download Cross-Platform Native Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           path: release-assets
           merge-multiple: true
@@ -129,6 +211,7 @@ jobs:
         with:
           files: |
             dist/*
+            rust/darksnail_tracker_rs/include/darksnail_tracker.h
             studio/darksnail_tracker_studio.html
             results/tracker_benchmark_results.json
             results/adversarial_gate_2_challenge.json

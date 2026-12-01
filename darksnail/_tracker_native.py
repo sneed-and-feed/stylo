@@ -136,7 +136,6 @@ def auto_build_rust_library(force: bool = False) -> Optional[str]:
                 "--release",
             ]
             env = os.environ.copy()
-            env["RUSTFLAGS"] = "-C target-cpu=native"
             result = subprocess.run(
                 cmd,
                 cwd=crate_dir,
@@ -157,12 +156,23 @@ def auto_build_rust_library(force: bool = False) -> Optional[str]:
 
 
 def load_native_library() -> Tuple[Optional[ctypes.CDLL], Optional[str]]:
-    """Loads the native shared library, building it automatically if needed."""
-    candidate_paths = [
-        os.path.join(_TARGET_RELEASE_DIR, _get_lib_name()),
-        os.path.join(os.path.dirname(__file__), _get_lib_name()),
-        os.path.join(_PROJECT_ROOT, _get_lib_name()),
-    ]
+    """Loads the native shared library, honoring STYLO_LIB/CARGO_TARGET_DIR or auto-building."""
+    lib_name = _get_lib_name()
+    candidate_paths: List[str] = []
+
+    env_lib = os.environ.get("STYLO_LIB")
+    if env_lib:
+        candidate_paths.append(os.path.abspath(env_lib))
+
+    cargo_target_dir = os.environ.get("CARGO_TARGET_DIR")
+    if cargo_target_dir:
+        candidate_paths.append(os.path.join(cargo_target_dir, "release", lib_name))
+
+    candidate_paths.extend([
+        os.path.join(_TARGET_RELEASE_DIR, lib_name),
+        os.path.join(os.path.dirname(__file__), lib_name),
+        os.path.join(_PROJECT_ROOT, lib_name),
+    ])
 
     for p in candidate_paths:
         if os.path.exists(p):
@@ -180,6 +190,11 @@ def load_native_library() -> Tuple[Optional[ctypes.CDLL], Optional[str]]:
         except Exception as e:
             sys.stderr.write(f"Failed to load compiled native library: {e}\n")
 
+    if os.environ.get("TRIAD_REQUIRE_NATIVE") == "1":
+        raise RuntimeError(
+            "TRIAD_REQUIRE_NATIVE=1 is set, but compiled darksnail_tracker_rs shared library "
+            f"({lib_name}) could not be found or loaded."
+        )
     return None, None
 
 
@@ -194,7 +209,11 @@ def is_available() -> bool:
 
 # Setup ctypes signatures if native library loaded
 if NATIVE_LIBRARY_AVAILABLE and _NATIVE_LIB is not None:
-    # 1. tracker_arena_new / free / reset
+    # 1. tracker_arena_init / new / free / reset / size
+    if hasattr(_NATIVE_LIB, "tracker_arena_init"):
+        _NATIVE_LIB.tracker_arena_init.restype = ctypes.c_int32
+        _NATIVE_LIB.tracker_arena_init.argtypes = [ctypes.c_void_p]
+
     _NATIVE_LIB.tracker_arena_new.restype = ctypes.c_void_p
     _NATIVE_LIB.tracker_arena_new.argtypes = []
 
@@ -660,21 +679,50 @@ def np_skew_symmetric_triad_cascade_step_f32(
 
 # --- High-Level Native Tracker Arena Wrapper ---
 
+EXPECTED_ARENA_SIZE_BYTES: int = 677_952
+
+
+def _alloc_aligned_arena_buffer(size_bytes: int, align: int = 64) -> Tuple[bytearray, int]:
+    """Allocates a caller-owned byte buffer and returns (backing_buffer, 64B_aligned_address)."""
+    backing = bytearray(size_bytes + align)
+    base_addr = ctypes.addressof((ctypes.c_ubyte * len(backing)).from_buffer(backing))
+    rem = base_addr % align
+    offset = 0 if rem == 0 else (align - rem)
+    return backing, base_addr + offset
+
+
 class NativeTrackerArenaWrapper:
     """
     Pythonic object-oriented interface around the C-ABI `TrackerStateArena`.
-    Allocates and frees the memory arena automatically via RAII.
+    Uses a caller-owned 64-byte aligned memory buffer initialized in-place via
+    `tracker_arena_init` so multiple tracker instances remain isolated without
+    heap allocations in the `#![no_std]` Rust kernel.
     """
 
     def __init__(self, arena_ptr: Optional[int] = None):
         if not NATIVE_LIBRARY_AVAILABLE or _NATIVE_LIB is None:
             raise RuntimeError("Native Rust library is not available.")
+        self._backing_buf: Optional[bytearray] = None
         if arena_ptr is not None:
-            self._arena = arena_ptr
-            self._owned = False
+            if (int(arena_ptr) & 63) != 0:
+                raise ValueError(f"arena_ptr must be 64-byte aligned, got {hex(int(arena_ptr))}")
+            self._arena = int(arena_ptr)
+            self._owned_native = False
+        elif hasattr(_NATIVE_LIB, "tracker_arena_init"):
+            arena_size = int(_NATIVE_LIB.tracker_get_arena_size_bytes())
+            if arena_size != EXPECTED_ARENA_SIZE_BYTES:
+                raise RuntimeError(
+                    f"TrackerStateArena ABI mismatch: compiled size {arena_size} B != expected {EXPECTED_ARENA_SIZE_BYTES} B"
+                )
+            self._backing_buf, aligned_addr = _alloc_aligned_arena_buffer(arena_size, 64)
+            rc = int(_NATIVE_LIB.tracker_arena_init(ctypes.c_void_p(aligned_addr)))
+            if rc != 0:
+                raise RuntimeError(f"tracker_arena_init failed with code {rc}")
+            self._arena = aligned_addr
+            self._owned_native = False
         else:
             self._arena = _NATIVE_LIB.tracker_arena_new()
-            self._owned = True
+            self._owned_native = True
         if not self._arena:
             raise MemoryError("Failed to allocate TrackerStateArena in native library.")
 
@@ -704,10 +752,11 @@ class NativeTrackerArenaWrapper:
         ]
 
     def __del__(self):
-        if hasattr(self, "_owned") and self._owned and hasattr(self, "_arena") and self._arena:
+        if getattr(self, "_owned_native", False) and getattr(self, "_arena", None):
             if _NATIVE_LIB is not None:
                 _NATIVE_LIB.tracker_arena_free(self._arena)
             self._arena = None
+        self._backing_buf = None
 
     def reset(self) -> None:
         if self._arena and _NATIVE_LIB is not None:
@@ -722,8 +771,12 @@ class NativeTrackerArenaWrapper:
         """
         Executes a zero-heap-allocation single frame step in the native Rust kernel.
         """
-        if dt < 0.0:
-            raise ValueError(f"dt must be non-negative, got {dt}")
+        if not math.isfinite(dt) or dt < 0.0:
+            raise ValueError(f"dt must be finite and non-negative, got {dt}")
+        if frame.ndim != 2:
+            raise ValueError(f"Expected 2D frame (H, W), got shape {frame.shape}")
+        if max_tracks < 0:
+            raise ValueError(f"max_tracks must be non-negative, got {max_tracks}")
         H, W = frame.shape
         if H == 128 and W == 128:
             np.copyto(self._frame_buf, frame, casting="unsafe")

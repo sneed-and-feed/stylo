@@ -1,10 +1,15 @@
 [package]
 name = "darksnail_tracker_rs"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
+rust-version = "1.87"
 authors = ["Noah Cohen"]
-description = "Allocation-free #![no_std] Rust SIMD and WASM high-speed video tracking kernel"
+description = "Allocation-free #![no_std] Rust Quad-SIMD and WASM high-speed optical/IR video tracking kernel"
 license = "CC0-1.0"
+repository = "https://github.com/sneed-and-feed/stylo"
+readme = "../../README.md"
+keywords = ["tracking", "optical", "no-std", "simd", "gnc"]
+categories = ["no-std", "science", "algorithms"]
 
 [lib]
 crate-type = ["cdylib", "rlib", "staticlib"]
@@ -13,6 +18,7 @@ doctest = false
 [features]
 default = []
 std = []
+external-panic-handler = []
 
 [profile.dev]
 panic = "abort"

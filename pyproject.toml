@@ -1,20 +1,26 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "stylo"
-version = "0.1.0"
-description = "Project DarkSnail: Bi-Hemispheric x Ultrametric Triad Synthesis for ARC-AGI"
+version = "0.2.1"
+description = "Zero-Weight, SRAM-Resident 240-9,400+ FPS Optical/IR Video Tracker & Autonomous 6-DOF Spacecraft Terminal GNC"
 authors = [{ name = "Noah Cohen" }]
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "CC0-1.0"
+license-files = ["LICENSE"]
 dependencies = [
     "torch",
     "numpy",
     "scipy",
     "safetensors",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
 ]
 
 [project.urls]
@@ -25,6 +31,9 @@ DOI = "https://doi.org/10.5281/zenodo.23497692"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["darksnail*", "llama_surgery*", "ultrametric*"]
+
+[tool.setuptools.package-data]
+darksnail = ["py.typed"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

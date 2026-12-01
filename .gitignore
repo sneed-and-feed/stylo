@@ -9,10 +9,13 @@ target/
 rust/**/target/
 .venv/
 .agents/
+.lake/
+*.olean
+*.ilean
+*.trace
 
 # Evaluation run artifacts
 results/shards/
 results/eval_shard_*.log
 data/
 environment_files/
-

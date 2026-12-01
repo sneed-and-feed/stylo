@@ -20,21 +20,55 @@
 //!    - Thm 2.5: RoPE2D medoid relative displacement invariance <= 1.0e-6.
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
-#![allow(dead_code)]
-#![allow(unused_mut)]
-#![allow(unused_unsafe)]
 
-#[cfg(all(not(feature = "std"), not(test)))]
+#[cfg(all(
+    not(feature = "std"),
+    not(test),
+    not(feature = "external-panic-handler")
+))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
-    loop {}
+    #[cfg(target_arch = "wasm32")]
+    {
+        core::arch::wasm32::unreachable()
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: Intentional deterministic hardware trap on unrecoverable #![no_std] panic.
+        unsafe {
+            core::arch::asm!("ud2", options(noreturn, nostack));
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: Intentional deterministic hardware trap on unrecoverable #![no_std] panic.
+        unsafe {
+            core::arch::asm!("brk #1", options(noreturn, nostack));
+        }
+    }
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_arch = "x86_64",
+        target_arch = "aarch64"
+    )))]
+    {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
 }
 
-#[cfg(all(not(feature = "std"), not(test), not(windows), not(target_arch = "wasm32")))]
-#[no_mangle]
+#[cfg(all(
+    not(feature = "std"),
+    not(test),
+    not(feature = "external-panic-handler"),
+    not(windows),
+    not(target_arch = "wasm32")
+))]
+#[export_name = "rust_eh_personality"]
 pub extern "C" fn rust_eh_personality() {}
 
-#[cfg(all(not(feature = "std"), not(test), target_os = "macos"))]
+#[cfg(all(not(feature = "std"), not(test), target_vendor = "apple"))]
 #[link(name = "System")]
 extern "C" {}
 
@@ -120,26 +154,55 @@ impl Default for StateBelief {
     }
 }
 
-/// Static Ring-Buffer Arena (< 1.5 MB fixed footprint)
+/// Static Ring-Buffer Arena (677,952 bytes, strictly < 1.5 MB fixed footprint).
 /// Holds 8-frame ring buffer, K <= 24 medoids, pending_impulse beliefs,
 /// cascade registers, and zero-allocation working buffers.
+/// Uses fixed-width integer fields for exact 32-bit WASM32 / 64-bit native ABI parity.
 #[repr(C, align(64))]
 pub struct TrackerStateArena {
-    pub ring_buffer: [f32; RING_CAPACITY * FRAME_SIZE], // 524,288 bytes (512 KB)
-    pub ring_head: usize,
-    pub ring_count: usize,
-    pub medoids: [MedoidSlot; MAX_MEDOIDS],
-    pub num_medoids: usize,
-    pub pending_belief: StateBelief,
-    pub tracks: [StateBelief; MAX_TRACKS],
-    pub cascade_registers: [f32; CASCADE_DIM],
-    pub salience_map: [f32; FRAME_SIZE],     // 65,536 bytes (64 KB)
-    pub clock_mask: [u8; FRAME_SIZE],        // 16,384 bytes (16 KB)
-    pub nope_mask: [u8; FRAME_SIZE],         // 16,384 bytes (16 KB)
-    pub reversible_mask: [u8; FRAME_SIZE],    // 16,384 bytes (16 KB)
-    pub last_changed_color: [i16; FRAME_SIZE],// 32,768 bytes (32 KB)
-    pub next_track_id: i32,
-    pub frame_idx: u64,
+    pub ring_buffer: [f32; RING_CAPACITY * FRAME_SIZE], // 524,288 bytes (512 KB) @ 0
+    pub ring_head: u64,                                 // 8 bytes @ 524,288
+    pub ring_count: u64,                                // 8 bytes @ 524,296
+    pub medoids: [MedoidSlot; MAX_MEDOIDS],             // 480 bytes @ 524,304
+    pub num_medoids: u64,                               // 8 bytes @ 524,784
+    pub pending_belief: StateBelief,                    // 224 bytes @ 524,792
+    pub tracks: [StateBelief; MAX_TRACKS],              // 5,376 bytes @ 525,016
+    pub cascade_registers: [f32; CASCADE_DIM],          // 32 bytes @ 530,392
+    pub salience_map: [f32; FRAME_SIZE],                // 65,536 bytes @ 530,424
+    pub clock_mask: [u8; FRAME_SIZE],                   // 16,384 bytes @ 595,960
+    pub nope_mask: [u8; FRAME_SIZE],                    // 16,384 bytes @ 612,344
+    pub reversible_mask: [u8; FRAME_SIZE],              // 16,384 bytes @ 628,728
+    pub last_changed_color: [i16; FRAME_SIZE],          // 32,768 bytes @ 645,112
+    pub next_track_id: i32,                             // 4 bytes @ 677,880
+    pub frame_idx: u64,                                 // 8 bytes @ 677,888 -> 677,952 B padded
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<MedoidSlot>() == 20);
+    assert!(core::mem::size_of::<TrackOutput>() == 32);
+    assert!(core::mem::size_of::<StateBelief>() == 224);
+    assert!(core::mem::size_of::<TrackerStateArena>() == 677_952);
+    assert!(core::mem::align_of::<TrackerStateArena>() == 64);
+    assert!(core::mem::offset_of!(TrackerStateArena, ring_buffer) == 0);
+    assert!(core::mem::offset_of!(TrackerStateArena, ring_head) == 524_288);
+    assert!(core::mem::offset_of!(TrackerStateArena, ring_count) == 524_296);
+    assert!(core::mem::offset_of!(TrackerStateArena, medoids) == 524_304);
+    assert!(core::mem::offset_of!(TrackerStateArena, num_medoids) == 524_784);
+    assert!(core::mem::offset_of!(TrackerStateArena, pending_belief) == 524_792);
+    assert!(core::mem::offset_of!(TrackerStateArena, tracks) == 525_016);
+    assert!(core::mem::offset_of!(TrackerStateArena, cascade_registers) == 530_392);
+    assert!(core::mem::offset_of!(TrackerStateArena, salience_map) == 530_424);
+    assert!(core::mem::offset_of!(TrackerStateArena, clock_mask) == 595_960);
+    assert!(core::mem::offset_of!(TrackerStateArena, nope_mask) == 612_344);
+    assert!(core::mem::offset_of!(TrackerStateArena, reversible_mask) == 628_728);
+    assert!(core::mem::offset_of!(TrackerStateArena, last_changed_color) == 645_112);
+    assert!(core::mem::offset_of!(TrackerStateArena, next_track_id) == 677_880);
+    assert!(core::mem::offset_of!(TrackerStateArena, frame_idx) == 677_888);
+};
+
+#[inline(always)]
+fn is_aligned_64<T>(ptr: *const T) -> bool {
+    !ptr.is_null() && ((ptr as usize) & 63) == 0
 }
 
 impl TrackerStateArena {
@@ -184,41 +247,33 @@ impl TrackerStateArena {
     }
 
     pub fn reset(&mut self) {
+        self.ring_buffer.fill(0.0);
         self.ring_head = 0;
         self.ring_count = 0;
         self.num_medoids = 0;
         self.next_track_id = 1;
         self.frame_idx = 0;
-        for m in self.medoids.iter_mut() {
-            *m = MedoidSlot::default();
-        }
-        for t in self.tracks.iter_mut() {
-            *t = StateBelief::default();
-        }
+        self.medoids.fill(MedoidSlot::default());
+        self.tracks.fill(StateBelief::default());
         self.pending_belief = StateBelief::default();
-        for r in self.cascade_registers.iter_mut() {
-            *r = 0.0;
-        }
-        for s in self.salience_map.iter_mut() {
-            *s = 0.0;
-        }
-        for b in self.clock_mask.iter_mut() {
-            *b = 0;
-        }
-        for b in self.nope_mask.iter_mut() {
-            *b = 0;
-        }
-        for b in self.reversible_mask.iter_mut() {
-            *b = 0;
-        }
-        for c in self.last_changed_color.iter_mut() {
-            *c = -1;
-        }
+        self.cascade_registers.fill(0.0);
+        self.salience_map.fill(0.0);
+        self.clock_mask.fill(0);
+        self.nope_mask.fill(0);
+        self.reversible_mask.fill(0);
+        self.last_changed_color.fill(-1);
     }
 }
 
 #[cfg(not(feature = "std"))]
-static mut STATIC_GLOBAL_ARENA: TrackerStateArena = TrackerStateArena::new_const();
+struct GlobalArenaCell(core::cell::UnsafeCell<TrackerStateArena>);
+
+#[cfg(not(feature = "std"))]
+unsafe impl Sync for GlobalArenaCell {}
+
+#[cfg(not(feature = "std"))]
+static STATIC_GLOBAL_ARENA: GlobalArenaCell =
+    GlobalArenaCell(core::cell::UnsafeCell::new(TrackerStateArena::new_const()));
 
 // --- Fast Math Helper Functions ---
 
@@ -296,7 +351,7 @@ pub fn fast_sqrt(x: f32) -> f32 {
         vgetq_lane_f32::<0>(vsqrtq_f32(vdupq_n_f32(x)))
     }
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    unsafe {
+    {
         use core::arch::wasm32::*;
         f32x4_extract_lane::<0>(f32x4_sqrt(f32x4_splat(x)))
     }
@@ -329,7 +384,7 @@ pub fn fast_sqrt_f64(x: f64) -> f64 {
         vgetq_lane_f64::<0>(vsqrtq_f64(vdupq_n_f64(x)))
     }
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    unsafe {
+    {
         use core::arch::wasm32::*;
         f64x2_extract_lane::<0>(f64x2_sqrt(f64x2_splat(x)))
     }
@@ -416,10 +471,13 @@ pub unsafe fn compute_spatial_mad_floor_256(
     clock_mask: *const u8,
     total_pixels: usize,
 ) -> f32 {
+    if salience.is_null() || total_pixels == 0 {
+        return 0.0;
+    }
     let mut samples = [0.0f32; 256];
     for (idx, item) in samples.iter_mut().enumerate() {
         let p_idx = (idx * 64) % total_pixels;
-        let s = if salience.is_null() || (!clock_mask.is_null() && *clock_mask.add(p_idx) != 0) {
+        let s = if !clock_mask.is_null() && *clock_mask.add(p_idx) != 0 {
             0.0
         } else {
             *salience.add(p_idx)
@@ -612,9 +670,264 @@ pub unsafe fn extract_medoids_adaptive_f32(
     count as i32
 }
 
-#[cfg(target_arch = "x86_64")]
 #[inline]
-#[target_feature(enable = "avx2,fma")]
+unsafe fn frame_peak_abs_f32(frame: *const f32, total_pixels: usize) -> f32 {
+    let mut peak = 0.0f32;
+    let mut pi = 0usize;
+
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        use core::arch::x86_64::*;
+        let mut v_max = _mm256_setzero_ps();
+        let sign_mask = _mm256_set1_ps(-0.0f32);
+        while pi + 8 <= total_pixels {
+            let v = _mm256_loadu_ps(frame.add(pi));
+            let abs_v = _mm256_andnot_ps(sign_mask, v);
+            v_max = _mm256_max_ps(v_max, abs_v);
+            pi += 8;
+        }
+        let mut arr_max = [0.0f32; 8];
+        _mm256_storeu_ps(arr_max.as_mut_ptr(), v_max);
+        for &m in &arr_max {
+            if m > peak {
+                peak = m;
+            }
+        }
+    }
+
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        use core::arch::x86_64::*;
+        let mut v_max = _mm_setzero_ps();
+        let sign_mask = _mm_set1_ps(-0.0f32);
+        while pi + 4 <= total_pixels {
+            let v = _mm_loadu_ps(frame.add(pi));
+            let abs_v = _mm_andnot_ps(sign_mask, v);
+            v_max = _mm_max_ps(v_max, abs_v);
+            pi += 4;
+        }
+        let mut arr_max = [0.0f32; 4];
+        _mm_storeu_ps(arr_max.as_mut_ptr(), v_max);
+        for &m in &arr_max {
+            if m > peak {
+                peak = m;
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::*;
+        let mut v_max = vdupq_n_f32(0.0);
+        while pi + 4 <= total_pixels {
+            let v = vld1q_f32(frame.add(pi));
+            let abs_v = vabsq_f32(v);
+            v_max = vmaxq_f32(v_max, abs_v);
+            pi += 4;
+        }
+        let mut arr_max = [0.0f32; 4];
+        vst1q_f32(arr_max.as_mut_ptr(), v_max);
+        for &m in &arr_max {
+            if m > peak {
+                peak = m;
+            }
+        }
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use core::arch::wasm32::*;
+        let mut v_max = f32x4_splat(0.0);
+        while pi + 4 <= total_pixels {
+            let v = v128_load(frame.add(pi) as *const v128);
+            let abs_v = f32x4_abs(v);
+            v_max = f32x4_pmax(v_max, abs_v);
+            pi += 4;
+        }
+        let arr_max = [
+            f32x4_extract_lane::<0>(v_max),
+            f32x4_extract_lane::<1>(v_max),
+            f32x4_extract_lane::<2>(v_max),
+            f32x4_extract_lane::<3>(v_max),
+        ];
+        for m in arr_max {
+            if m > peak {
+                peak = m;
+            }
+        }
+    }
+
+    while pi < total_pixels {
+        let v = abs_f32(*frame.add(pi));
+        if v > peak {
+            peak = v;
+        }
+        pi += 1;
+    }
+    peak
+}
+
+#[inline]
+unsafe fn sum_diff_and_abs_diff_f32(
+    frame_curr: *const f32,
+    frame_prev: *const f32,
+    total_pixels: usize,
+) -> (f32, f32) {
+    let mut sum_diff = 0.0f32;
+    let mut sum_abs_diff = 0.0f32;
+    let mut i = 0usize;
+
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        use core::arch::x86_64::*;
+        let mut v_sum = _mm256_setzero_ps();
+        let mut v_abs_sum = _mm256_setzero_ps();
+        let sign_mask = _mm256_set1_ps(-0.0f32);
+        while i + 8 <= total_pixels {
+            let cur = _mm256_loadu_ps(frame_curr.add(i));
+            let prv = _mm256_loadu_ps(frame_prev.add(i));
+            let d = _mm256_sub_ps(cur, prv);
+            v_sum = _mm256_add_ps(v_sum, d);
+            let abs_d = _mm256_andnot_ps(sign_mask, d);
+            v_abs_sum = _mm256_add_ps(v_abs_sum, abs_d);
+            i += 8;
+        }
+        let mut arr_sum = [0.0f32; 8];
+        let mut arr_abs = [0.0f32; 8];
+        _mm256_storeu_ps(arr_sum.as_mut_ptr(), v_sum);
+        _mm256_storeu_ps(arr_abs.as_mut_ptr(), v_abs_sum);
+        sum_diff += arr_sum.iter().sum::<f32>();
+        sum_abs_diff += arr_abs.iter().sum::<f32>();
+    }
+
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        use core::arch::x86_64::*;
+        let mut v_sum = _mm_setzero_ps();
+        let mut v_abs_sum = _mm_setzero_ps();
+        let sign_mask = _mm_set1_ps(-0.0f32);
+        while i + 4 <= total_pixels {
+            let cur = _mm_loadu_ps(frame_curr.add(i));
+            let prv = _mm_loadu_ps(frame_prev.add(i));
+            let d = _mm_sub_ps(cur, prv);
+            v_sum = _mm_add_ps(v_sum, d);
+            let abs_d = _mm_andnot_ps(sign_mask, d);
+            v_abs_sum = _mm_add_ps(v_abs_sum, abs_d);
+            i += 4;
+        }
+        let mut arr_sum = [0.0f32; 4];
+        let mut arr_abs = [0.0f32; 4];
+        _mm_storeu_ps(arr_sum.as_mut_ptr(), v_sum);
+        _mm_storeu_ps(arr_abs.as_mut_ptr(), v_abs_sum);
+        sum_diff += arr_sum.iter().sum::<f32>();
+        sum_abs_diff += arr_abs.iter().sum::<f32>();
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::*;
+        let mut v_sum = vdupq_n_f32(0.0);
+        let mut v_abs_sum = vdupq_n_f32(0.0);
+        while i + 4 <= total_pixels {
+            let cur = vld1q_f32(frame_curr.add(i));
+            let prv = vld1q_f32(frame_prev.add(i));
+            let d = vsubq_f32(cur, prv);
+            v_sum = vaddq_f32(v_sum, d);
+            v_abs_sum = vaddq_f32(v_abs_sum, vabsq_f32(d));
+            i += 4;
+        }
+        let mut arr_sum = [0.0f32; 4];
+        let mut arr_abs = [0.0f32; 4];
+        vst1q_f32(arr_sum.as_mut_ptr(), v_sum);
+        vst1q_f32(arr_abs.as_mut_ptr(), v_abs_sum);
+        sum_diff += arr_sum.iter().sum::<f32>();
+        sum_abs_diff += arr_abs.iter().sum::<f32>();
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use core::arch::wasm32::*;
+        let mut v_sum = f32x4_splat(0.0);
+        let mut v_abs_sum = f32x4_splat(0.0);
+        while i + 4 <= total_pixels {
+            let cur = v128_load(frame_curr.add(i) as *const v128);
+            let prv = v128_load(frame_prev.add(i) as *const v128);
+            let d = f32x4_sub(cur, prv);
+            v_sum = f32x4_add(v_sum, d);
+            v_abs_sum = f32x4_add(v_abs_sum, f32x4_abs(d));
+            i += 4;
+        }
+        sum_diff += f32x4_extract_lane::<0>(v_sum)
+            + f32x4_extract_lane::<1>(v_sum)
+            + f32x4_extract_lane::<2>(v_sum)
+            + f32x4_extract_lane::<3>(v_sum);
+        sum_abs_diff += f32x4_extract_lane::<0>(v_abs_sum)
+            + f32x4_extract_lane::<1>(v_abs_sum)
+            + f32x4_extract_lane::<2>(v_abs_sum)
+            + f32x4_extract_lane::<3>(v_abs_sum);
+    }
+
+    while i < total_pixels {
+        let d = *frame_curr.add(i) - *frame_prev.add(i);
+        sum_diff += d;
+        sum_abs_diff += abs_f32(d);
+        i += 1;
+    }
+    (sum_diff, sum_abs_diff)
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn beltrami_curl_scalar_pixel(
+    frame: *const f32,
+    r0: usize,
+    r1: usize,
+    r2: usize,
+    x: usize,
+    grad_scale: f32,
+    sat_thresh: f32,
+    curv_thresh: f32,
+    salience_out: *mut f32,
+    washout_mask_out: *mut u8,
+) {
+    let p00 = *frame.add(r0 + x - 1);
+    let p01 = *frame.add(r0 + x);
+    let p02 = *frame.add(r0 + x + 1);
+
+    let p10 = *frame.add(r1 + x - 1);
+    let p11 = *frame.add(r1 + x);
+    let p12 = *frame.add(r1 + x + 1);
+
+    let p20 = *frame.add(r2 + x - 1);
+    let p21 = *frame.add(r2 + x);
+    let p22 = *frame.add(r2 + x + 1);
+
+    let gx = fmul_ieee(
+        grad_scale,
+        (p02 + fmul_ieee(2.0, p12) + p22) - (p00 + fmul_ieee(2.0, p10) + p20),
+    );
+    let gy = fmul_ieee(
+        grad_scale,
+        (p20 + fmul_ieee(2.0, p21) + p22) - (p00 + fmul_ieee(2.0, p01) + p02),
+    );
+    let mut sal = fast_hypot(gx, gy);
+
+    let curv_x = abs_f32(p10 + p12 - fmul_ieee(2.0, p11));
+    let is_washout = p11 > sat_thresh && curv_x < curv_thresh;
+
+    if is_washout {
+        sal = 0.0;
+        if !washout_mask_out.is_null() {
+            *washout_mask_out.add(r1 + x) = 1;
+        }
+    }
+    if !salience_out.is_null() {
+        *salience_out.add(r1 + x) = sal;
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
+#[inline]
 unsafe fn beltrami_curl_simd_avx2(
     frame: *const f32,
     h_usize: usize,
@@ -624,10 +937,14 @@ unsafe fn beltrami_curl_simd_avx2(
     scale_factor: f32,
 ) {
     use core::arch::x86_64::*;
-    let scale = _mm256_set1_ps(0.125f32 / scale_factor);
+    let grad_scale = 0.125f32 / scale_factor;
+    let sat_t = 0.85f32 * scale_factor;
+    let curv_t = 0.04f32 * scale_factor;
+    let scale = _mm256_set1_ps(grad_scale);
     let two = _mm256_set1_ps(2.0f32);
-    let sat_thresh = _mm256_set1_ps(0.85f32 * scale_factor);
-    let curv_thresh = _mm256_set1_ps(0.04f32 * scale_factor);
+    let sign_mask = _mm256_set1_ps(-0.0f32);
+    let sat_thresh = _mm256_set1_ps(sat_t);
+    let curv_thresh = _mm256_set1_ps(curv_t);
 
     for y in 1..(h_usize - 1) {
         let r0 = (y - 1) * w_usize;
@@ -635,7 +952,7 @@ unsafe fn beltrami_curl_simd_avx2(
         let r2 = (y + 1) * w_usize;
 
         let mut x = 1;
-        while x + 8 <= w_usize - 1 {
+        while x + 8 < w_usize {
             let p0_m = _mm256_loadu_ps(frame.add(r0 + x - 1));
             let p0_c = _mm256_loadu_ps(frame.add(r0 + x));
             let p0_p = _mm256_loadu_ps(frame.add(r0 + x + 1));
@@ -661,7 +978,7 @@ unsafe fn beltrami_curl_simd_avx2(
 
             let is_high = _mm256_cmp_ps(p1_c, sat_thresh, _CMP_GT_OQ);
             let curv_x = _mm256_sub_ps(_mm256_add_ps(p1_m, p1_p), _mm256_mul_ps(two, p1_c));
-            let curv_abs = _mm256_andnot_ps(_mm256_set1_ps(-0.0f32), curv_x);
+            let curv_abs = _mm256_andnot_ps(sign_mask, curv_x);
             let is_flat = _mm256_cmp_ps(curv_abs, curv_thresh, _CMP_LT_OQ);
             let washout = _mm256_and_ps(is_high, is_flat);
 
@@ -682,39 +999,261 @@ unsafe fn beltrami_curl_simd_avx2(
         }
 
         while x < w_usize - 1 {
-            let p00 = *frame.add(r0 + x - 1);
-            let p01 = *frame.add(r0 + x);
-            let p02 = *frame.add(r0 + x + 1);
-
-            let p10 = *frame.add(r1 + x - 1);
-            let p11 = *frame.add(r1 + x);
-            let p12 = *frame.add(r1 + x + 1);
-
-            let p20 = *frame.add(r2 + x - 1);
-            let p21 = *frame.add(r2 + x);
-            let p22 = *frame.add(r2 + x + 1);
-
-            let gx = 0.125f32 * ((p02 + 2.0 * p12 + p22) - (p00 + 2.0 * p10 + p20));
-            let gy = 0.125f32 * ((p20 + 2.0 * p21 + p22) - (p00 + 2.0 * p01 + p02));
-            let mut sal = fast_hypot(gx, gy);
-
-            let curv_x = (p10 + p12 - 2.0 * p11).abs();
-            let is_washout = p11 > 0.85 && curv_x < 0.04;
-
-            if is_washout {
-                sal = 0.0;
-                if !washout_mask_out.is_null() {
-                    *washout_mask_out.add(r1 + x) = 1;
-                }
-            }
-            if !salience_out.is_null() {
-                *salience_out.add(r1 + x) = sal;
-            }
+            beltrami_curl_scalar_pixel(
+                frame, r0, r1, r2, x, grad_scale, sat_t, curv_t, salience_out, washout_mask_out,
+            );
             x += 1;
         }
     }
 }
 
+#[cfg(all(target_arch = "x86_64", not(all(target_feature = "avx2", target_feature = "fma"))))]
+#[inline]
+unsafe fn beltrami_curl_simd_sse2(
+    frame: *const f32,
+    h_usize: usize,
+    w_usize: usize,
+    salience_out: *mut f32,
+    washout_mask_out: *mut u8,
+    scale_factor: f32,
+) {
+    use core::arch::x86_64::*;
+    let grad_scale = 0.125f32 / scale_factor;
+    let sat_t = 0.85f32 * scale_factor;
+    let curv_t = 0.04f32 * scale_factor;
+    let scale = _mm_set1_ps(grad_scale);
+    let two = _mm_set1_ps(2.0f32);
+    let sign_mask = _mm_set1_ps(-0.0f32);
+    let sat_thresh = _mm_set1_ps(sat_t);
+    let curv_thresh = _mm_set1_ps(curv_t);
+
+    for y in 1..(h_usize - 1) {
+        let r0 = (y - 1) * w_usize;
+        let r1 = y * w_usize;
+        let r2 = (y + 1) * w_usize;
+
+        let mut x = 1;
+        while x + 4 < w_usize {
+            let p0_m = _mm_loadu_ps(frame.add(r0 + x - 1));
+            let p0_c = _mm_loadu_ps(frame.add(r0 + x));
+            let p0_p = _mm_loadu_ps(frame.add(r0 + x + 1));
+
+            let p1_m = _mm_loadu_ps(frame.add(r1 + x - 1));
+            let p1_c = _mm_loadu_ps(frame.add(r1 + x));
+            let p1_p = _mm_loadu_ps(frame.add(r1 + x + 1));
+
+            let p2_m = _mm_loadu_ps(frame.add(r2 + x - 1));
+            let p2_c = _mm_loadu_ps(frame.add(r2 + x));
+            let p2_p = _mm_loadu_ps(frame.add(r2 + x + 1));
+
+            let right = _mm_add_ps(_mm_add_ps(p0_p, _mm_mul_ps(two, p1_p)), p2_p);
+            let left = _mm_add_ps(_mm_add_ps(p0_m, _mm_mul_ps(two, p1_m)), p2_m);
+            let gx = _mm_mul_ps(scale, _mm_sub_ps(right, left));
+
+            let bottom = _mm_add_ps(_mm_add_ps(p2_m, _mm_mul_ps(two, p2_c)), p2_p);
+            let top = _mm_add_ps(_mm_add_ps(p0_m, _mm_mul_ps(two, p0_c)), p0_p);
+            let gy = _mm_mul_ps(scale, _mm_sub_ps(bottom, top));
+
+            let gx2_gy2 = _mm_add_ps(_mm_mul_ps(gx, gx), _mm_mul_ps(gy, gy));
+            let mut sal = _mm_sqrt_ps(gx2_gy2);
+
+            let is_high = _mm_cmpgt_ps(p1_c, sat_thresh);
+            let curv_x = _mm_sub_ps(_mm_add_ps(p1_m, p1_p), _mm_mul_ps(two, p1_c));
+            let curv_abs = _mm_andnot_ps(sign_mask, curv_x);
+            let is_flat = _mm_cmplt_ps(curv_abs, curv_thresh);
+            let washout = _mm_and_ps(is_high, is_flat);
+
+            sal = _mm_andnot_ps(washout, sal);
+
+            if !salience_out.is_null() {
+                _mm_storeu_ps(salience_out.add(r1 + x), sal);
+            }
+            if !washout_mask_out.is_null() {
+                let mask_i32 = _mm_movemask_ps(washout);
+                for b in 0..4 {
+                    if (mask_i32 & (1 << b)) != 0 {
+                        *washout_mask_out.add(r1 + x + b) = 1;
+                    }
+                }
+            }
+            x += 4;
+        }
+
+        while x < w_usize - 1 {
+            beltrami_curl_scalar_pixel(
+                frame, r0, r1, r2, x, grad_scale, sat_t, curv_t, salience_out, washout_mask_out,
+            );
+            x += 1;
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline]
+unsafe fn beltrami_curl_simd_neon(
+    frame: *const f32,
+    h_usize: usize,
+    w_usize: usize,
+    salience_out: *mut f32,
+    washout_mask_out: *mut u8,
+    scale_factor: f32,
+) {
+    use core::arch::aarch64::*;
+    let grad_scale = 0.125f32 / scale_factor;
+    let sat_t = 0.85f32 * scale_factor;
+    let curv_t = 0.04f32 * scale_factor;
+    let scale = vdupq_n_f32(grad_scale);
+    let two = vdupq_n_f32(2.0f32);
+    let zero = vdupq_n_f32(0.0f32);
+    let sat_thresh = vdupq_n_f32(sat_t);
+    let curv_thresh = vdupq_n_f32(curv_t);
+
+    for y in 1..(h_usize - 1) {
+        let r0 = (y - 1) * w_usize;
+        let r1 = y * w_usize;
+        let r2 = (y + 1) * w_usize;
+
+        let mut x = 1;
+        while x + 4 < w_usize {
+            let p0_m = vld1q_f32(frame.add(r0 + x - 1));
+            let p0_c = vld1q_f32(frame.add(r0 + x));
+            let p0_p = vld1q_f32(frame.add(r0 + x + 1));
+
+            let p1_m = vld1q_f32(frame.add(r1 + x - 1));
+            let p1_c = vld1q_f32(frame.add(r1 + x));
+            let p1_p = vld1q_f32(frame.add(r1 + x + 1));
+
+            let p2_m = vld1q_f32(frame.add(r2 + x - 1));
+            let p2_c = vld1q_f32(frame.add(r2 + x));
+            let p2_p = vld1q_f32(frame.add(r2 + x + 1));
+
+            let right = vaddq_f32(p0_p, vfmaq_f32(p2_p, two, p1_p));
+            let left = vaddq_f32(p0_m, vfmaq_f32(p2_m, two, p1_m));
+            let gx = vmulq_f32(scale, vsubq_f32(right, left));
+
+            let bottom = vaddq_f32(p2_m, vfmaq_f32(p2_p, two, p2_c));
+            let top = vaddq_f32(p0_m, vfmaq_f32(p0_p, two, p0_c));
+            let gy = vmulq_f32(scale, vsubq_f32(bottom, top));
+
+            let gx2_gy2 = vfmaq_f32(vmulq_f32(gy, gy), gx, gx);
+            let sal_raw = vsqrtq_f32(gx2_gy2);
+
+            let is_high = vcgtq_f32(p1_c, sat_thresh);
+            let curv_x = vsubq_f32(vaddq_f32(p1_m, p1_p), vmulq_f32(two, p1_c));
+            let is_flat = vcltq_f32(vabsq_f32(curv_x), curv_thresh);
+            let washout = vandq_u32(is_high, is_flat);
+            let sal = vbslq_f32(washout, zero, sal_raw);
+
+            if !salience_out.is_null() {
+                vst1q_f32(salience_out.add(r1 + x), sal);
+            }
+            if !washout_mask_out.is_null() {
+                let mut w_lanes = [0u32; 4];
+                vst1q_u32(w_lanes.as_mut_ptr(), washout);
+                for (b, &lane) in w_lanes.iter().enumerate() {
+                    if lane != 0 {
+                        *washout_mask_out.add(r1 + x + b) = 1;
+                    }
+                }
+            }
+            x += 4;
+        }
+
+        while x < w_usize - 1 {
+            beltrami_curl_scalar_pixel(
+                frame, r0, r1, r2, x, grad_scale, sat_t, curv_t, salience_out, washout_mask_out,
+            );
+            x += 1;
+        }
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[inline]
+unsafe fn beltrami_curl_simd_wasm(
+    frame: *const f32,
+    h_usize: usize,
+    w_usize: usize,
+    salience_out: *mut f32,
+    washout_mask_out: *mut u8,
+    scale_factor: f32,
+) {
+    use core::arch::wasm32::*;
+    let grad_scale = 0.125f32 / scale_factor;
+    let sat_t = 0.85f32 * scale_factor;
+    let curv_t = 0.04f32 * scale_factor;
+    let scale = f32x4_splat(grad_scale);
+    let two = f32x4_splat(2.0f32);
+    let sat_thresh = f32x4_splat(sat_t);
+    let curv_thresh = f32x4_splat(curv_t);
+
+    for y in 1..(h_usize - 1) {
+        let r0 = (y - 1) * w_usize;
+        let r1 = y * w_usize;
+        let r2 = (y + 1) * w_usize;
+
+        let mut x = 1;
+        while x + 4 < w_usize {
+            let p0_m = v128_load(frame.add(r0 + x - 1) as *const v128);
+            let p0_c = v128_load(frame.add(r0 + x) as *const v128);
+            let p0_p = v128_load(frame.add(r0 + x + 1) as *const v128);
+
+            let p1_m = v128_load(frame.add(r1 + x - 1) as *const v128);
+            let p1_c = v128_load(frame.add(r1 + x) as *const v128);
+            let p1_p = v128_load(frame.add(r1 + x + 1) as *const v128);
+
+            let p2_m = v128_load(frame.add(r2 + x - 1) as *const v128);
+            let p2_c = v128_load(frame.add(r2 + x) as *const v128);
+            let p2_p = v128_load(frame.add(r2 + x + 1) as *const v128);
+
+            let right = f32x4_add(f32x4_add(p0_p, f32x4_mul(two, p1_p)), p2_p);
+            let left = f32x4_add(f32x4_add(p0_m, f32x4_mul(two, p1_m)), p2_m);
+            let gx = f32x4_mul(scale, f32x4_sub(right, left));
+
+            let bottom = f32x4_add(f32x4_add(p2_m, f32x4_mul(two, p2_c)), p2_p);
+            let top = f32x4_add(f32x4_add(p0_m, f32x4_mul(two, p0_c)), p0_p);
+            let gy = f32x4_mul(scale, f32x4_sub(bottom, top));
+
+            let gx2_gy2 = f32x4_add(f32x4_mul(gx, gx), f32x4_mul(gy, gy));
+            let sal_raw = f32x4_sqrt(gx2_gy2);
+
+            let is_high = f32x4_gt(p1_c, sat_thresh);
+            let curv_x = f32x4_sub(f32x4_add(p1_m, p1_p), f32x4_mul(two, p1_c));
+            let is_flat = f32x4_lt(f32x4_abs(curv_x), curv_thresh);
+            let washout = v128_and(is_high, is_flat);
+            let sal = v128_andnot(sal_raw, washout);
+
+            if !salience_out.is_null() {
+                v128_store(salience_out.add(r1 + x) as *mut v128, sal);
+            }
+            if !washout_mask_out.is_null() {
+                let mask_bits = i32x4_bitmask(washout);
+                for b in 0..4 {
+                    if (mask_bits & (1 << b)) != 0 {
+                        *washout_mask_out.add(r1 + x + b) = 1;
+                    }
+                }
+            }
+            x += 4;
+        }
+
+        while x < w_usize - 1 {
+            beltrami_curl_scalar_pixel(
+                frame, r0, r1, r2, x, grad_scale, sat_t, curv_t, salience_out, washout_mask_out,
+            );
+            x += 1;
+        }
+    }
+}
+
+#[cfg(any(
+    test,
+    not(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    ))
+))]
 #[inline]
 unsafe fn beltrami_curl_scalar(
     frame: *const f32,
@@ -734,34 +1273,18 @@ unsafe fn beltrami_curl_scalar(
         let r2 = (y + 1) * w_usize;
 
         for x in 1..(w_usize - 1) {
-            let p00 = *frame.add(r0 + x - 1);
-            let p01 = *frame.add(r0 + x);
-            let p02 = *frame.add(r0 + x + 1);
-
-            let p10 = *frame.add(r1 + x - 1);
-            let p11 = *frame.add(r1 + x);
-            let p12 = *frame.add(r1 + x + 1);
-
-            let p20 = *frame.add(r2 + x - 1);
-            let p21 = *frame.add(r2 + x);
-            let p22 = *frame.add(r2 + x + 1);
-
-            let gx = fmul_ieee(grad_scale, (p02 + fmul_ieee(2.0, p12) + p22) - (p00 + fmul_ieee(2.0, p10) + p20));
-            let gy = fmul_ieee(grad_scale, (p20 + fmul_ieee(2.0, p21) + p22) - (p00 + fmul_ieee(2.0, p01) + p02));
-            let mut sal = fast_hypot(gx, gy);
-
-            let curv_x = (p10 + p12 - fmul_ieee(2.0, p11)).abs();
-            let is_washout = p11 > sat_thresh && curv_x < curv_thresh;
-
-            if is_washout {
-                sal = 0.0;
-                if !washout_mask_out.is_null() {
-                    *washout_mask_out.add(r1 + x) = 1;
-                }
-            }
-            if !salience_out.is_null() {
-                *salience_out.add(r1 + x) = sal;
-            }
+            beltrami_curl_scalar_pixel(
+                frame,
+                r0,
+                r1,
+                r2,
+                x,
+                grad_scale,
+                sat_thresh,
+                curv_thresh,
+                salience_out,
+                washout_mask_out,
+            );
         }
     }
 }
@@ -787,7 +1310,9 @@ pub unsafe extern "C" fn beltrami_exterior_curl_and_medoids_f32(
     }
     let h_usize = h as usize;
     let w_usize = w as usize;
-    let total_pixels = h_usize * w_usize;
+    let Some(total_pixels) = h_usize.checked_mul(w_usize) else {
+        return 0;
+    };
 
     // Vectorized zero out borders in salience and washout mask
     if !salience_out.is_null() {
@@ -798,40 +1323,23 @@ pub unsafe extern "C" fn beltrami_exterior_curl_and_medoids_f32(
     }
 
     // Safeguard check on frame peak value for [0.0, 1.0] vs [0, 255]
-    let mut peak = 0.0f32;
-    let mut pi = 0;
-    #[cfg(target_arch = "x86_64")]
-    {
-        use core::arch::x86_64::*;
-        let mut v_max = _mm256_setzero_ps();
-        let sign_mask = _mm256_set1_ps(-0.0f32);
-        while pi + 8 <= total_pixels {
-            let v = _mm256_loadu_ps(frame.add(pi));
-            let abs_v = _mm256_andnot_ps(sign_mask, v);
-            v_max = _mm256_max_ps(v_max, abs_v);
-            pi += 8;
-        }
-        let mut arr_max = [0.0f32; 8];
-        _mm256_storeu_ps(arr_max.as_mut_ptr(), v_max);
-        for &m in arr_max.iter() {
-            if m > peak {
-                peak = m;
-            }
-        }
-    }
-    while pi < total_pixels {
-        let v = (*frame.add(pi)).abs();
-        if v > peak {
-            peak = v;
-        }
-        pi += 1;
-    }
+    let peak = frame_peak_abs_f32(frame, total_pixels);
     let input_scale = if peak > 1.5f32 { 255.0f32 } else { 1.0f32 };
 
     // Step 1: Compute 3x3 Beltrami exterior curl and 3-point discrete Morse washout mask
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
     beltrami_curl_simd_avx2(frame, h_usize, w_usize, salience_out, washout_mask_out, input_scale);
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_arch = "x86_64", not(all(target_feature = "avx2", target_feature = "fma"))))]
+    beltrami_curl_simd_sse2(frame, h_usize, w_usize, salience_out, washout_mask_out, input_scale);
+    #[cfg(target_arch = "aarch64")]
+    beltrami_curl_simd_neon(frame, h_usize, w_usize, salience_out, washout_mask_out, input_scale);
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    beltrami_curl_simd_wasm(frame, h_usize, w_usize, salience_out, washout_mask_out, input_scale);
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
     beltrami_curl_scalar(frame, h_usize, w_usize, salience_out, washout_mask_out, input_scale);
 
     if medoids_out.is_null() || max_medoids <= 0 {
@@ -852,6 +1360,52 @@ pub unsafe extern "C" fn beltrami_exterior_curl_and_medoids_f32(
 }
 
 // --- Kernel 2: Temporal Continuity Clock Split ---
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn classify_temporal_active_pixel(
+    idx: usize,
+    frame_curr: *const f32,
+    frame_prev: *const f32,
+    history_ring: *const f32,
+    num_h: usize,
+    total_pixels: usize,
+    input_scale: f32,
+    clock_mask_out: *mut u8,
+    nope_mask_out: *mut u8,
+    clock_count: &mut i32,
+) {
+    let cur_val = *frame_curr.add(idx);
+    let prev_val = *frame_prev.add(idx);
+    let dt_rho = cur_val - prev_val;
+    let abs_dt = abs_f32(dt_rho);
+
+    if abs_dt > 0.02f32 * input_scale {
+        let mut is_cyclical = false;
+        if abs_dt > 0.05f32 * input_scale && !history_ring.is_null() && num_h > 2 {
+            for k in 2..num_h {
+                let hist_val = *history_ring.add(k * total_pixels + idx);
+                if abs_f32(cur_val - hist_val) < 0.02f32 * input_scale
+                    && abs_f32(prev_val - hist_val) > 0.05f32 * input_scale
+                {
+                    is_cyclical = true;
+                    break;
+                }
+            }
+        }
+        let is_clock = is_cyclical;
+        let is_moving_conservative = !is_clock;
+        if is_clock {
+            if !clock_mask_out.is_null() {
+                *clock_mask_out.add(idx) = 1;
+            }
+            *clock_count += 1;
+        }
+        if is_moving_conservative && !nope_mask_out.is_null() {
+            *nope_mask_out.add(idx) = 1;
+        }
+    }
+}
 
 /// Vectorized discrete mass-continuity splitter: d_t rho + div(J) = sigma
 /// and Thermodynamic Irreversibility Guard (reversible_mask: F_{t+1} == F_{t-k}).
@@ -874,9 +1428,11 @@ pub unsafe extern "C" fn temporal_continuity_clock_split_f32(
     if frame_curr.is_null() || h <= 0 || w <= 0 {
         return 0;
     }
-    let total_pixels = (h * w) as usize;
     let w_usize = w as usize;
     let h_usize = h as usize;
+    let Some(total_pixels) = h_usize.checked_mul(w_usize) else {
+        return 0;
+    };
 
     let has_prev = !frame_prev.is_null();
     let num_h = num_hist.max(0) as usize;
@@ -890,73 +1446,19 @@ pub unsafe extern "C" fn temporal_continuity_clock_split_f32(
     }
 
     // Safeguard check on frame peak value for [0.0, 1.0] vs [0, 255]
-    let mut peak = 0.0f32;
-    let mut pi = 0;
-    #[cfg(target_arch = "x86_64")]
-    {
-        use core::arch::x86_64::*;
-        let mut v_max = _mm256_setzero_ps();
-        let sign_mask = _mm256_set1_ps(-0.0f32);
-        while pi + 8 <= total_pixels {
-            let v = _mm256_loadu_ps(frame_curr.add(pi));
-            let abs_v = _mm256_andnot_ps(sign_mask, v);
-            v_max = _mm256_max_ps(v_max, abs_v);
-            pi += 8;
-        }
-        let mut arr_max = [0.0f32; 8];
-        _mm256_storeu_ps(arr_max.as_mut_ptr(), v_max);
-        for &m in arr_max.iter() {
-            if m > peak {
-                peak = m;
-            }
-        }
-    }
-    while pi < total_pixels {
-        let v = (*frame_curr.add(pi)).abs();
-        if v > peak {
-            peak = v;
-        }
-        pi += 1;
-    }
+    let peak = frame_peak_abs_f32(frame_curr, total_pixels);
     let input_scale = if peak > 1.5f32 { 255.0f32 } else { 1.0f32 };
 
     // First pass: compute global mean difference to detect widespread PWM strobe
-    let mut sum_diff = 0.0f32;
-    let mut sum_abs_diff = 0.0f32;
-    if has_prev {
-        let mut i = 0;
-        #[cfg(target_arch = "x86_64")]
-        {
-            use core::arch::x86_64::*;
-            let mut v_sum = _mm256_setzero_ps();
-            let mut v_abs_sum = _mm256_setzero_ps();
-            let sign_mask = _mm256_set1_ps(-0.0f32);
-            while i + 8 <= total_pixels {
-                let cur = _mm256_loadu_ps(frame_curr.add(i));
-                let prv = _mm256_loadu_ps(frame_prev.add(i));
-                let d = _mm256_sub_ps(cur, prv);
-                v_sum = _mm256_add_ps(v_sum, d);
-                let abs_d = _mm256_andnot_ps(sign_mask, d);
-                v_abs_sum = _mm256_add_ps(v_abs_sum, abs_d);
-                i += 8;
-            }
-            let mut arr_sum = [0.0f32; 8];
-            let mut arr_abs = [0.0f32; 8];
-            _mm256_storeu_ps(arr_sum.as_mut_ptr(), v_sum);
-            _mm256_storeu_ps(arr_abs.as_mut_ptr(), v_abs_sum);
-            sum_diff = arr_sum.iter().sum();
-            sum_abs_diff = arr_abs.iter().sum();
-        }
-        while i < total_pixels {
-            let d = *frame_curr.add(i) - *frame_prev.add(i);
-            sum_diff += d;
-            sum_abs_diff += d.abs();
-            i += 1;
-        }
-    }
+    let (sum_diff, sum_abs_diff) = if has_prev {
+        sum_diff_and_abs_diff_f32(frame_curr, frame_prev, total_pixels)
+    } else {
+        (0.0f32, 0.0f32)
+    };
     let mean_diff = if total_pixels > 0 { sum_diff / (total_pixels as f32) } else { 0.0 };
     let mean_abs_diff = if total_pixels > 0 { sum_abs_diff / (total_pixels as f32) } else { 0.0 };
-    let is_strobe_frame = mean_abs_diff > (0.08f32 * input_scale) && mean_diff.abs() > (0.04f32 * input_scale);
+    let is_strobe_frame =
+        mean_abs_diff > (0.08f32 * input_scale) && abs_f32(mean_diff) > (0.04f32 * input_scale);
 
     let mut clock_count = 0i32;
 
@@ -964,8 +1466,8 @@ pub unsafe extern "C" fn temporal_continuity_clock_split_f32(
     // stationary background pixels (|dt_rho| <= 0.02) remain 0 in both clock and nope masks.
     if !is_strobe_frame && sigma_out.is_null() {
         if has_prev {
-            let mut i = 0;
-            #[cfg(target_arch = "x86_64")]
+            let mut i = 0usize;
+            #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
             {
                 use core::arch::x86_64::*;
                 let thresh = _mm256_set1_ps(0.02f32 * input_scale);
@@ -980,65 +1482,132 @@ pub unsafe extern "C" fn temporal_continuity_clock_split_f32(
                     if mask != 0 {
                         for bit in 0..8 {
                             if (mask & (1 << bit)) != 0 {
-                                let idx = i + bit;
-                                let cur_val = *frame_curr.add(idx);
-                                let prev_val = *frame_prev.add(idx);
-                                let dt_rho = cur_val - prev_val;
-
-                                let mut is_cyclical = false;
-                                if dt_rho.abs() > 0.05f32 * input_scale && !history_ring.is_null() && num_h > 2 {
-                                    for k in 2..num_h {
-                                        let hist_val = *history_ring.add(k * total_pixels + idx);
-                                        if (cur_val - hist_val).abs() < 0.02f32 * input_scale && (prev_val - hist_val).abs() > 0.05f32 * input_scale {
-                                            is_cyclical = true;
-                                            break;
-                                        }
-                                    }
-                                }
-                                let is_clock = is_cyclical;
-                                let is_moving_conservative = !is_clock && dt_rho.abs() > 0.02f32 * input_scale;
-                                if is_clock {
-                                    if !clock_mask_out.is_null() {
-                                        *clock_mask_out.add(idx) = 1;
-                                    }
-                                    clock_count += 1;
-                                }
-                                if is_moving_conservative && !nope_mask_out.is_null() {
-                                    *nope_mask_out.add(idx) = 1;
-                                }
+                                classify_temporal_active_pixel(
+                                    i + bit,
+                                    frame_curr,
+                                    frame_prev,
+                                    history_ring,
+                                    num_h,
+                                    total_pixels,
+                                    input_scale,
+                                    clock_mask_out,
+                                    nope_mask_out,
+                                    &mut clock_count,
+                                );
                             }
                         }
                     }
                     i += 8;
                 }
             }
-            while i < total_pixels {
-                let cur_val = *frame_curr.add(i);
-                let prev_val = *frame_prev.add(i);
-                let dt_rho = cur_val - prev_val;
-                if dt_rho.abs() > 0.02f32 * input_scale {
-                    let mut is_cyclical = false;
-                    if dt_rho.abs() > 0.05f32 * input_scale && !history_ring.is_null() && num_h > 2 {
-                        for k in 2..num_h {
-                            let hist_val = *history_ring.add(k * total_pixels + i);
-                            if (cur_val - hist_val).abs() < 0.02f32 * input_scale && (prev_val - hist_val).abs() > 0.05f32 * input_scale {
-                                is_cyclical = true;
-                                break;
+            #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+            {
+                use core::arch::x86_64::*;
+                let thresh = _mm_set1_ps(0.02f32 * input_scale);
+                let sign_mask = _mm_set1_ps(-0.0f32);
+                while i + 4 <= total_pixels {
+                    let cur = _mm_loadu_ps(frame_curr.add(i));
+                    let prv = _mm_loadu_ps(frame_prev.add(i));
+                    let d = _mm_sub_ps(cur, prv);
+                    let abs_d = _mm_andnot_ps(sign_mask, d);
+                    let active = _mm_cmpgt_ps(abs_d, thresh);
+                    let mask = _mm_movemask_ps(active);
+                    if mask != 0 {
+                        for bit in 0..4 {
+                            if (mask & (1 << bit)) != 0 {
+                                classify_temporal_active_pixel(
+                                    i + bit,
+                                    frame_curr,
+                                    frame_prev,
+                                    history_ring,
+                                    num_h,
+                                    total_pixels,
+                                    input_scale,
+                                    clock_mask_out,
+                                    nope_mask_out,
+                                    &mut clock_count,
+                                );
                             }
                         }
                     }
-                    let is_clock = is_cyclical;
-                    let is_moving_conservative = !is_clock && dt_rho.abs() > 0.02f32 * input_scale;
-                    if is_clock {
-                        if !clock_mask_out.is_null() {
-                            *clock_mask_out.add(i) = 1;
-                        }
-                        clock_count += 1;
-                    }
-                    if is_moving_conservative && !nope_mask_out.is_null() {
-                        *nope_mask_out.add(i) = 1;
-                    }
+                    i += 4;
                 }
+            }
+            #[cfg(target_arch = "aarch64")]
+            {
+                use core::arch::aarch64::*;
+                let thresh = vdupq_n_f32(0.02f32 * input_scale);
+                while i + 4 <= total_pixels {
+                    let cur = vld1q_f32(frame_curr.add(i));
+                    let prv = vld1q_f32(frame_prev.add(i));
+                    let abs_d = vabsq_f32(vsubq_f32(cur, prv));
+                    let active = vcgtq_f32(abs_d, thresh);
+                    if vmaxvq_u32(active) != 0 {
+                        let mut lanes = [0u32; 4];
+                        vst1q_u32(lanes.as_mut_ptr(), active);
+                        for (bit, &lane) in lanes.iter().enumerate() {
+                            if lane != 0 {
+                                classify_temporal_active_pixel(
+                                    i + bit,
+                                    frame_curr,
+                                    frame_prev,
+                                    history_ring,
+                                    num_h,
+                                    total_pixels,
+                                    input_scale,
+                                    clock_mask_out,
+                                    nope_mask_out,
+                                    &mut clock_count,
+                                );
+                            }
+                        }
+                    }
+                    i += 4;
+                }
+            }
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+            {
+                use core::arch::wasm32::*;
+                let thresh = f32x4_splat(0.02f32 * input_scale);
+                while i + 4 <= total_pixels {
+                    let cur = v128_load(frame_curr.add(i) as *const v128);
+                    let prv = v128_load(frame_prev.add(i) as *const v128);
+                    let abs_d = f32x4_abs(f32x4_sub(cur, prv));
+                    let mask = i32x4_bitmask(f32x4_gt(abs_d, thresh));
+                    if mask != 0 {
+                        for bit in 0..4 {
+                            if (mask & (1 << bit)) != 0 {
+                                classify_temporal_active_pixel(
+                                    i + bit,
+                                    frame_curr,
+                                    frame_prev,
+                                    history_ring,
+                                    num_h,
+                                    total_pixels,
+                                    input_scale,
+                                    clock_mask_out,
+                                    nope_mask_out,
+                                    &mut clock_count,
+                                );
+                            }
+                        }
+                    }
+                    i += 4;
+                }
+            }
+            while i < total_pixels {
+                classify_temporal_active_pixel(
+                    i,
+                    frame_curr,
+                    frame_prev,
+                    history_ring,
+                    num_h,
+                    total_pixels,
+                    input_scale,
+                    clock_mask_out,
+                    nope_mask_out,
+                    &mut clock_count,
+                );
                 i += 1;
             }
         }
@@ -1079,15 +1648,18 @@ pub unsafe extern "C" fn temporal_continuity_clock_split_f32(
                 }
 
                 // Strobe detection: pixel part of global bulk flash
-                let is_strobe_pixel = is_strobe_frame && (dt_rho - mean_diff).abs() < (0.25f32 * input_scale);
+                let is_strobe_pixel =
+                    is_strobe_frame && abs_f32(dt_rho - mean_diff) < (0.25f32 * input_scale);
 
                 // Thermodynamic Irreversibility Guard
                 let mut is_cyclical = false;
-                let pixel_changed = dt_rho.abs() > (0.05f32 * input_scale);
+                let pixel_changed = abs_f32(dt_rho) > (0.05f32 * input_scale);
                 if pixel_changed && !history_ring.is_null() && num_h > 2 {
                     for k in 2..num_h {
                         let hist_val = *history_ring.add(k * total_pixels + idx);
-                        if (cur_val - hist_val).abs() < (0.02f32 * input_scale) && (prev_val - hist_val).abs() > (0.05f32 * input_scale) {
+                        if abs_f32(cur_val - hist_val) < (0.02f32 * input_scale)
+                            && abs_f32(prev_val - hist_val) > (0.05f32 * input_scale)
+                        {
                             is_cyclical = true;
                             break;
                         }
@@ -1095,7 +1667,7 @@ pub unsafe extern "C" fn temporal_continuity_clock_split_f32(
                 }
 
                 let is_clock = is_strobe_pixel || is_cyclical;
-                let is_moving_conservative = !is_clock && dt_rho.abs() > (0.02f32 * input_scale);
+                let is_moving_conservative = !is_clock && abs_f32(dt_rho) > (0.02f32 * input_scale);
 
                 if !clock_mask_out.is_null() {
                     let val = if is_clock { 1u8 } else { 0u8 };
@@ -1311,7 +1883,7 @@ pub unsafe extern "C" fn skew_symmetric_triad_cascade_step_f32(
     v_out: *mut f32,
     radial_drift_out: *mut f32,
 ) -> i32 {
-    if u.is_null() || v_in.is_null() || v_out.is_null() {
+    if u.is_null() || v_in.is_null() || v_out.is_null() || !gamma.is_finite() {
         return -1;
     }
     let steps = match k_steps {
@@ -1437,7 +2009,7 @@ pub unsafe extern "C" fn skew_symmetric_triad_operator_f32(
     dim: i32,
     out: *mut f32,
 ) -> f32 {
-    if u.is_null() || v.is_null() || w.is_null() || out.is_null() || dim <= 0 {
+    if u.is_null() || v.is_null() || w.is_null() || out.is_null() || dim <= 0 || dim > 64 {
         return 0.0;
     }
     let d = dim as usize;
@@ -1574,8 +2146,8 @@ pub unsafe extern "C" fn innovation_spike_gate_step_f32(
     pending_meas: *mut f32,
     out_classification: *mut i32,
 ) -> i32 {
-    // Contract: dt < 0 must raise error (-1)
-    if dt < 0.0 {
+    // Contract: dt < 0 or non-finite must raise error (-1)
+    if !dt.is_finite() || dt < 0.0 {
         return -1;
     }
     if state.is_null() || cov.is_null() || measurement.is_null() || gate_state.is_null() {
@@ -1875,6 +2447,24 @@ pub unsafe extern "C" fn innovation_spike_gate_step_f32(
 
 // --- Arena Lifecycle and Frame Step API ---
 
+/// Initializes a caller-owned, 64-byte aligned TrackerStateArena in-place without stack spill.
+///
+/// # Safety
+/// `arena` must point to a valid writable `TrackerStateArena` allocation aligned to 64 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn tracker_arena_init(arena: *mut TrackerStateArena) -> i32 {
+    if !is_aligned_64(arena) {
+        return -1;
+    }
+    core::ptr::write_bytes(arena as *mut u8, 0, core::mem::size_of::<TrackerStateArena>());
+    let a = &mut *arena;
+    a.pending_belief = StateBelief::default();
+    a.tracks.fill(StateBelief::default());
+    a.last_changed_color.fill(-1);
+    a.next_track_id = 1;
+    0
+}
+
 /// Allocates or returns a reference to a TrackerStateArena.
 ///
 /// # Safety
@@ -1888,7 +2478,7 @@ pub unsafe extern "C" fn tracker_arena_new() -> *mut TrackerStateArena {
     }
     #[cfg(not(feature = "std"))]
     {
-        &raw mut STATIC_GLOBAL_ARENA
+        STATIC_GLOBAL_ARENA.0.get()
     }
 }
 
@@ -1898,7 +2488,7 @@ pub unsafe extern "C" fn tracker_arena_new() -> *mut TrackerStateArena {
 /// `arena` must be a pointer returned by `tracker_arena_new`, or null.
 #[no_mangle]
 pub unsafe extern "C" fn tracker_arena_free(arena: *mut TrackerStateArena) {
-    if arena.is_null() {
+    if !is_aligned_64(arena) {
         return;
     }
     #[cfg(feature = "std")]
@@ -1914,10 +2504,10 @@ pub unsafe extern "C" fn tracker_arena_free(arena: *mut TrackerStateArena) {
 /// Resets the internal state of a TrackerStateArena.
 ///
 /// # Safety
-/// `arena` must point to a valid TrackerStateArena if non-null.
+/// `arena` must point to a valid 64-byte aligned TrackerStateArena if non-null.
 #[no_mangle]
 pub unsafe extern "C" fn tracker_arena_reset(arena: *mut TrackerStateArena) {
-    if !arena.is_null() {
+    if is_aligned_64(arena) {
         (*arena).reset();
     }
 }
@@ -1934,14 +2524,14 @@ pub unsafe extern "C" fn tracker_get_arena_size_bytes() -> usize {
 /// Copies the clock mask from the arena into `out_mask`.
 ///
 /// # Safety
-/// `arena` must point to a valid TrackerStateArena and `out_mask` must be valid for writes up to `max_len`.
+/// `arena` must point to a valid 64-byte aligned TrackerStateArena and `out_mask` must be valid for writes up to `max_len`.
 #[no_mangle]
 pub unsafe extern "C" fn tracker_get_clock_mask(
     arena: *const TrackerStateArena,
     out_mask: *mut u8,
     max_len: i32,
 ) -> i32 {
-    if arena.is_null() || out_mask.is_null() {
+    if !is_aligned_64(arena) || out_mask.is_null() || max_len <= 0 {
         return 0;
     }
     let copy_len = (max_len as usize).min(FRAME_SIZE);
@@ -1954,14 +2544,14 @@ pub unsafe extern "C" fn tracker_get_clock_mask(
 /// Copies the nope mask from the arena into `out_mask`.
 ///
 /// # Safety
-/// `arena` must point to a valid TrackerStateArena and `out_mask` must be valid for writes up to `max_len`.
+/// `arena` must point to a valid 64-byte aligned TrackerStateArena and `out_mask` must be valid for writes up to `max_len`.
 #[no_mangle]
 pub unsafe extern "C" fn tracker_get_nope_mask(
     arena: *const TrackerStateArena,
     out_mask: *mut u8,
     max_len: i32,
 ) -> i32 {
-    if arena.is_null() || out_mask.is_null() {
+    if !is_aligned_64(arena) || out_mask.is_null() || max_len <= 0 {
         return 0;
     }
     let copy_len = (max_len as usize).min(FRAME_SIZE);
@@ -1974,14 +2564,14 @@ pub unsafe extern "C" fn tracker_get_nope_mask(
 /// Copies the salience map from the arena into `out_salience`.
 ///
 /// # Safety
-/// `arena` must point to a valid TrackerStateArena and `out_salience` must be valid for writes up to `max_len`.
+/// `arena` must point to a valid 64-byte aligned TrackerStateArena and `out_salience` must be valid for writes up to `max_len`.
 #[no_mangle]
 pub unsafe extern "C" fn tracker_get_salience_map(
     arena: *const TrackerStateArena,
     out_salience: *mut f32,
     max_len: i32,
 ) -> i32 {
-    if arena.is_null() || out_salience.is_null() {
+    if !is_aligned_64(arena) || out_salience.is_null() || max_len <= 0 {
         return 0;
     }
     let copy_len = (max_len as usize).min(FRAME_SIZE);
@@ -1998,7 +2588,7 @@ pub unsafe extern "C" fn tracker_get_salience_map(
 /// 4. SE(2) kinematics, 1-sample causal deferral, and active causal generator factorization.
 ///
 /// # Safety
-/// Pointers `arena` and `frame` must be non-null and valid. If `out_tracks` is non-null,
+/// Pointers `arena` (64-byte aligned) and `frame` must be non-null and valid. If `out_tracks` is non-null,
 /// it must be valid for writes up to `max_tracks` elements.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
@@ -2011,7 +2601,7 @@ pub unsafe extern "C" fn tracker_step_frame(
     out_tracks: *mut TrackOutput,
     max_tracks: i32,
 ) -> i32 {
-    if arena.is_null() || frame.is_null() || h <= 0 || w <= 0 || dt <= 0.0 {
+    if !is_aligned_64(arena) || frame.is_null() || h <= 0 || w <= 0 || !dt.is_finite() || dt <= 0.0 || max_tracks < 0 {
         return -1;
     }
     let frame = core::hint::black_box(frame);
@@ -2023,11 +2613,11 @@ pub unsafe extern "C" fn tracker_step_frame(
     let total_pixels = h_usize * w_usize;
 
     // 1. Copy incoming frame to ring buffer
-    let ring_slot = a.ring_head;
+    let ring_slot = (a.ring_head as usize) % RING_CAPACITY;
     let ring_offset = ring_slot * FRAME_SIZE;
     core::ptr::copy_nonoverlapping(frame, a.ring_buffer.as_mut_ptr().add(ring_offset), total_pixels);
     let prev_slot = if a.ring_count > 0 {
-        (a.ring_head + RING_CAPACITY - 1) % RING_CAPACITY
+        (ring_slot + RING_CAPACITY - 1) % RING_CAPACITY
     } else {
         ring_slot
     };
@@ -2043,7 +2633,7 @@ pub unsafe extern "C" fn tracker_step_frame(
         frame,
         frame_prev_ptr,
         a.ring_buffer.as_ptr(),
-        a.ring_count.min(RING_CAPACITY) as i32,
+        (a.ring_count as usize).min(RING_CAPACITY) as i32,
         h,
         w,
         a.clock_mask.as_mut_ptr(),
@@ -2071,7 +2661,7 @@ pub unsafe extern "C" fn tracker_step_frame(
         a.medoids.as_mut_ptr(),
         MAX_MEDOIDS as i32,
     );
-    a.num_medoids = num_medoids.max(0) as usize;
+    a.num_medoids = num_medoids.max(0) as u64;
 
     // 4. Stage 3 & 4: Track Association, Triad Tie-Break, and Kalman / Innovation Gate
     let mut num_active_tracks = 0i32;
@@ -2081,7 +2671,8 @@ pub unsafe extern "C" fn tracker_step_frame(
     // Filter medoids by nope_mask (rejecting clock/strobe clutter)
     let mut valid_medoid_indices = [0usize; MAX_MEDOIDS];
     let mut num_valid = 0usize;
-    for m_idx in 0..a.num_medoids {
+    let active_medoids = (a.num_medoids as usize).min(MAX_MEDOIDS);
+    for m_idx in 0..active_medoids {
         let mx = a.medoids[m_idx].x as usize;
         let my = a.medoids[m_idx].y as usize;
         let p_idx = my * w_usize + mx;
@@ -2382,8 +2973,8 @@ pub unsafe extern "C" fn tracker_step_frame(
     }
 
     // Advance ring buffer and frame counter
-    a.ring_head = (a.ring_head + 1) % RING_CAPACITY;
-    if a.ring_count < RING_CAPACITY {
+    a.ring_head = (a.ring_head + 1) % (RING_CAPACITY as u64);
+    if a.ring_count < (RING_CAPACITY as u64) {
         a.ring_count += 1;
     }
     a.frame_idx += 1;
@@ -2767,5 +3358,88 @@ mod tests {
             );
             assert_eq!(active.is_active_causal, 1);
         }
+    }
+
+    #[test]
+    fn test_arena_layout_and_init_guards() {
+        assert_eq!(unsafe { tracker_get_arena_size_bytes() }, 677_952);
+        assert_eq!(unsafe { tracker_arena_init(core::ptr::null_mut()) }, -1);
+        let mut unaligned = [0u8; 64];
+        let bad_ptr = unsafe { unaligned.as_mut_ptr().add(1) as *mut TrackerStateArena };
+        assert_eq!(unsafe { tracker_arena_init(bad_ptr) }, -1);
+
+        let mut arena = TrackerStateArena::new_const();
+        assert_eq!(unsafe { tracker_arena_init(&mut arena as *mut TrackerStateArena) }, 0);
+        assert_eq!(arena.next_track_id, 1);
+        assert_eq!(arena.last_changed_color[0], -1);
+        assert_eq!(arena.tracks[0].track_id, -1);
+    }
+
+    #[test]
+    fn test_mad_floor_zero_pixels_guard() {
+        let floor_empty = unsafe { compute_spatial_mad_floor_256_c(core::ptr::null(), core::ptr::null(), 0) };
+        assert_eq!(floor_empty, 0.0);
+        let data = [1.0f32; 4];
+        let floor_zero = unsafe { compute_spatial_mad_floor_256_c(data.as_ptr(), core::ptr::null(), 0) };
+        assert_eq!(floor_zero, 0.0);
+    }
+
+    #[test]
+    fn test_beltrami_curl_u8_scale_tail_parity() {
+        // Non-multiple-of-8 width (21x21) with [0, 255] intensities to exercise scalar tail parity
+        let h = 21usize;
+        let w = 21usize;
+        let mut frame = vec![10.0f32; h * w];
+        for y in 1..(h - 1) {
+            for x in 1..(w - 1) {
+                frame[y * w + x] = ((x * 11 + y * 17) % 240) as f32;
+            }
+        }
+        frame[10 * w + 19] = 250.0; // Right-edge scalar tail spike
+
+        let mut sal_dispatch = vec![0.0f32; h * w];
+        let mut wash_dispatch = vec![0u8; h * w];
+        unsafe {
+            beltrami_exterior_curl_and_medoids_f32(
+                frame.as_ptr(),
+                h as i32,
+                w as i32,
+                sal_dispatch.as_mut_ptr(),
+                wash_dispatch.as_mut_ptr(),
+                core::ptr::null_mut(),
+                0,
+            );
+        }
+
+        let mut sal_scalar = vec![0.0f32; h * w];
+        let mut wash_scalar = vec![0u8; h * w];
+        unsafe {
+            beltrami_curl_scalar(
+                frame.as_ptr(),
+                h,
+                w,
+                sal_scalar.as_mut_ptr(),
+                wash_scalar.as_mut_ptr(),
+                255.0,
+            );
+        }
+
+        for i in 0..(h * w) {
+            let diff = (sal_dispatch[i] - sal_scalar[i]).abs();
+            assert!(diff <= 1.0e-6, "Tail parity mismatch at pixel {}: dispatch={} scalar={}", i, sal_dispatch[i], sal_scalar[i]);
+            assert_eq!(wash_dispatch[i], wash_scalar[i], "Washout mask mismatch at pixel {}", i);
+        }
+    }
+
+    #[test]
+    fn test_fast_sqrt_and_ln_accuracy() {
+        for &x in &[0.001f32, 0.25, 1.0, 2.0, 17.5, 1024.0] {
+            let sq_err = (fast_sqrt(x) - x.sqrt()).abs() / x.sqrt();
+            assert!(sq_err <= 1e-6, "fast_sqrt({}) err={}", x, sq_err);
+            let ln_err = (fast_ln(x) - x.ln()).abs();
+            assert!(ln_err <= 2e-6, "fast_ln({}) err={}", x, ln_err);
+        }
+        assert_eq!(fast_sqrt(-1.0), 0.0);
+        assert!(fast_ln(f32::NAN).is_nan());
     }
 }

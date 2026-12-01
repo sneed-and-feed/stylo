@@ -1157,6 +1157,49 @@ footer {
   align-items: center;
   gap: 8px;
 }
+
+canvas,
+.telemetry-card {
+  touch-action: none;
+}
+
+/* Responsive Layout & Header Clearance */
+@media (max-width: 1280px) {
+  header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .brand-sub {
+    display: none;
+  }
+  .tactical-view-bar {
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 900px) {
+  html, body {
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+  }
+  .annunciator-strip {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .quad-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    padding: 6px 8px;
+    min-height: 620px;
+  }
+  .quad-panel {
+    min-height: 280px;
+  }
+  .global-controls {
+    flex-wrap: wrap;
+  }
+}
 </style>
 </head>
 <body>
@@ -1166,7 +1209,7 @@ footer {
   <div class="annun-group">
     <div class="annun-item"><span class="annun-dot"></span><span>SYS:</span><span class="annun-val" id="annun-sys">NOMINAL // ZERO-WEIGHT</span></div>
     <div class="annun-item"><span>STD:</span><span class="annun-val">MIL-STD-3009 NVIS-B // STANAG 4609 KLV</span></div>
-    <div class="annun-item"><span>ARENA:</span><span class="annun-val" id="annun-sram">0.88 MB SRAM (&lt;2.0 MB)</span></div>
+    <div class="annun-item" title="Compiled #![no_std] Rust TrackerStateArena: 677,952 B (0.02119% LLd miss in 50M-ref Broadcom BCM2712 cache simulation; not measured on physical Raspberry Pi 5 hardware)"><span>ARENA:</span><span class="annun-val" id="annun-sram">677,952 B RUST / 0.88 MB JS SRAM (&lt;1.5 MB)</span></div>
     <div class="annun-item"><span>LOCK MODE:</span><span class="annun-val" id="annun-lock">BELTRAMI + RoPE2D + so(C)</span></div>
   </div>
   <div class="annun-group">
@@ -1359,6 +1402,9 @@ footer {
       </button>
       <button class="btn btn-sm" onclick="exportCompositePNG()" title="Download 4-Quad Tactical Snapshot (.png)">
         ◉ .PNG
+      </button>
+      <button class="btn btn-sm btn-cyan" onclick="exportCHeader()" title="Download ANSI C99/C11/C++17 Header darksnail_tracker.h (H)">
+        ⌘ C11 .H
       </button>
     </div>
 
@@ -1931,15 +1977,30 @@ rasterCanvasB.height = CONFIG.height;
 const rasterCtxB = rasterCanvasB.getContext('2d');
 const rasterImgDataB = rasterCtxB.createImageData(CONFIG.width, CONFIG.height);
 
-function initCanvases() {
+let _canvasInspectorsBound = false;
+
+function resizeCanvasesForDPR() {
   const vw = CONFIG.width * CONFIG.renderScale;
   const vh = CONFIG.height * CONFIG.renderScale;
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
   for (const k in CANVASES) {
-    CANVASES[k].width = vw;
-    CANVASES[k].height = vh;
+    CANVASES[k].width = Math.round(vw * dpr);
+    CANVASES[k].height = Math.round(vh * dpr);
+    CTXS[k].setTransform(dpr, 0, 0, dpr, 0, 0);
     CTXS[k].imageSmoothingEnabled = false;
   }
-  setupCanvasInspectors();
+}
+
+function initCanvases() {
+  resizeCanvasesForDPR();
+  if (!_canvasInspectorsBound) {
+    setupCanvasInspectors();
+    window.addEventListener('resize', () => {
+      resizeCanvasesForDPR();
+      renderAllQuads(arena);
+    });
+    _canvasInspectorsBound = true;
+  }
 }
 
 function clientToSensorCoords(c, clientX, clientY) {
@@ -1968,13 +2029,42 @@ function clientToSensorCoords(c, clientX, clientY) {
 function setupCanvasInspectors() {
   for (const k in CANVASES) {
     const c = CANVASES[k];
-    c.addEventListener('mousemove', (e) => {
-      const { gx, gy } = clientToSensorCoords(c, e.clientX, e.clientY);
+    let activePointerId = null;
+    const updateFromClient = (clientX, clientY) => {
+      const { gx, gy } = clientToSensorCoords(c, clientX, clientY);
       if (!STATE.pinnedPos) {
         STATE.cursorX = Math.floor(gx);
         STATE.cursorY = Math.floor(gy);
       }
       updateCursorInspector();
+      return { gx, gy };
+    };
+    c.addEventListener('pointerdown', (e) => {
+      activePointerId = e.pointerId;
+      if (c.setPointerCapture) {
+        try { c.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      const { gx, gy } = updateFromClient(e.clientX, e.clientY);
+      if (CONFIG.digitalZoom > 1) {
+        CONFIG.zoomCenterX = gx;
+        CONFIG.zoomCenterY = gy;
+      }
+    });
+    c.addEventListener('pointermove', (e) => {
+      const { gx, gy } = updateFromClient(e.clientX, e.clientY);
+      if (activePointerId === e.pointerId && CONFIG.digitalZoom > 1 && e.buttons !== 0) {
+        CONFIG.zoomCenterX = gx;
+        CONFIG.zoomCenterY = gy;
+      }
+    });
+    c.addEventListener('pointerup', (e) => {
+      if (activePointerId === e.pointerId) activePointerId = null;
+    });
+    c.addEventListener('pointercancel', () => {
+      activePointerId = null;
+    });
+    c.addEventListener('mousemove', (e) => {
+      updateFromClient(e.clientX, e.clientY);
     });
     c.addEventListener('click', (e) => {
       const { gx, gy } = clientToSensorCoords(c, e.clientX, e.clientY);
@@ -4794,18 +4884,35 @@ function setupTelemetryCardInteractivity() {
   };
 
   cards.forEach(card => {
-    card.addEventListener('mousedown', (e) => {
+    const startDrag = (clientX) => {
       STATE.isDraggingTelemetry = true;
       STATE.activeDragCard = card;
-      dragStartX = e.clientX;
+      dragStartX = clientX;
       didDragScrub = false;
-    });
-    card.addEventListener('mousemove', (e) => {
+    };
+    const moveDrag = (e) => {
       if (STATE.isDraggingTelemetry && Math.abs(e.clientX - dragStartX) > 4) {
         didDragScrub = true;
         scrubAtEvent(card, e);
       }
+    };
+    card.addEventListener('pointerdown', (e) => {
+      startDrag(e.clientX);
+      if (card.setPointerCapture) {
+        try { card.setPointerCapture(e.pointerId); } catch (_) {}
+      }
     });
+    card.addEventListener('pointermove', moveDrag);
+    card.addEventListener('pointerup', () => {
+      STATE.isDraggingTelemetry = false;
+      STATE.activeDragCard = null;
+    });
+    card.addEventListener('pointercancel', () => {
+      STATE.isDraggingTelemetry = false;
+      STATE.activeDragCard = null;
+    });
+    card.addEventListener('mousedown', (e) => startDrag(e.clientX));
+    card.addEventListener('mousemove', moveDrag);
     card.addEventListener('click', (e) => {
       if (!didDragScrub) {
         STATE.scrubHistoryFrac = null;
@@ -5737,7 +5844,72 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'd' || e.key === 'D') { toggleDecoys(!CONFIG.enableDecoys); }
   else if (e.key === 'g' || e.key === 'G') { toggleLayer('showReticle'); }
   else if (e.key === 'f' || e.key === 'F') { setViewLayout(CONFIG.viewLayout === 'fused' ? 'quad' : 'fused'); }
+  else if (e.key === 'h' || e.key === 'H') { exportCHeader(); }
 });
+
+function buildDarkSnailCHeaderText() {
+  return [
+    '/*',
+    ' * darksnail_tracker.h - ANSI C99 / C11 / C++17 C-ABI Header for sneed-and-feed/stylo',
+    ' * Allocation-free #![no_std] TrackerStateArena (677,952 bytes, 64-byte aligned).',
+    ' * Offline 50M-reference cache simulation against Broadcom BCM2712 geometry: 0.02119% LLd miss',
+    ' * (not measured on physical Raspberry Pi 5 hardware).',
+    ' * License: CC0-1.0 (Public Domain)',
+    ' */',
+    '#ifndef DARKSNAIL_TRACKER_H',
+    '#define DARKSNAIL_TRACKER_H',
+    '#include <stddef.h>',
+    '#include <stdint.h>',
+    '#ifdef __cplusplus',
+    'extern "C" {',
+    '#endif',
+    '#define DARKSNAIL_MAX_GRID_H 128',
+    '#define DARKSNAIL_MAX_GRID_W 128',
+    '#define DARKSNAIL_FRAME_SIZE (DARKSNAIL_MAX_GRID_H * DARKSNAIL_MAX_GRID_W)',
+    '#define DARKSNAIL_RING_CAPACITY 8',
+    '#define DARKSNAIL_MAX_MEDOIDS 24',
+    '#define DARKSNAIL_MAX_TRACKS 24',
+    '#define DARKSNAIL_STATE_DIM 6',
+    '#define DARKSNAIL_CASCADE_DIM 8',
+    '#define DARKSNAIL_ARENA_SIZE_BYTES 677952',
+    '#define DARKSNAIL_CLASSIFICATION_NOMINAL 0',
+    '#define DARKSNAIL_CLASSIFICATION_PENDING_IMPULSE 1',
+    '#define DARKSNAIL_CLASSIFICATION_STEP_MANEUVER 2',
+    '#define DARKSNAIL_CLASSIFICATION_GLINT_REJECTED 3',
+    'typedef struct MedoidSlot { float x, y, s, tau; int32_t active; } MedoidSlot;',
+    'typedef struct TrackOutput { int32_t id; float x, y, vx, vy; int32_t classification; float confidence; int32_t is_active_causal; } TrackOutput;',
+    'typedef struct StateBelief { float x[6]; float p[36]; int32_t gate_state; float pending_z[6]; uint32_t _pad_before_last_update; uint64_t last_update_id; int32_t n_local, n_nonlocal, active, track_id; } StateBelief;',
+    'typedef struct TrackerStateArena TrackerStateArena; /* 677,952 bytes, 64-byte aligned (see rust/darksnail_tracker_rs/include/darksnail_tracker.h) */',
+    'float compute_spatial_mad_floor_256_c(const float *salience, const uint8_t *clock_mask, size_t total_pixels);',
+    'int32_t beltrami_exterior_curl_and_medoids_f32(const float *frame, int32_t h, int32_t w, float *salience_out, uint8_t *washout_mask_out, MedoidSlot *medoids_out, int32_t max_medoids);',
+    'int32_t temporal_continuity_clock_split_f32(const float *frame_curr, const float *frame_prev, const float *history_ring, int32_t num_hist, int32_t h, int32_t w, uint8_t *clock_mask_out, uint8_t *nope_mask_out, float *sigma_out);',
+    'int32_t skew_symmetric_triad_cascade_step_f32(const float *u, const float *v_in, const float *w_rec, int32_t k_steps, float gamma, float *v_out, float *radial_drift_out);',
+    'float skew_symmetric_triad_operator_f32(const float *u, const float *v, const float *w, int32_t dim, float *out);',
+    'int32_t innovation_spike_gate_step_f32(float *state, float *cov, const float *measurement, const float *h_mat, const float *r_diag, float dt, int32_t *gate_state, float *pending_meas, int32_t *out_classification);',
+    'int32_t tracker_arena_init(TrackerStateArena *arena);',
+    'TrackerStateArena *tracker_arena_new(void);',
+    'void tracker_arena_free(TrackerStateArena *arena);',
+    'void tracker_arena_reset(TrackerStateArena *arena);',
+    'size_t tracker_get_arena_size_bytes(void);',
+    'int32_t tracker_get_clock_mask(const TrackerStateArena *arena, uint8_t *out_mask, int32_t max_len);',
+    'int32_t tracker_get_nope_mask(const TrackerStateArena *arena, uint8_t *out_mask, int32_t max_len);',
+    'int32_t tracker_get_salience_map(const TrackerStateArena *arena, float *out_salience, int32_t max_len);',
+    'int32_t tracker_step_frame(TrackerStateArena *arena, const float *frame, int32_t h, int32_t w, float dt, TrackOutput *out_tracks, int32_t max_tracks);',
+    '#ifdef __cplusplus',
+    '}',
+    '#endif',
+    '#endif /* DARKSNAIL_TRACKER_H */',
+    ''
+  ].join('\n');
+}
+
+function exportCHeader() {
+  const headerText = buildDarkSnailCHeaderText();
+  const blob = new Blob([headerText], { type: 'text/x-c;charset=utf-8' });
+  triggerFileDownload(blob, 'darksnail_tracker.h');
+  showToast('EXPORTED C11 HEADER: darksnail_tracker.h (15 C-ABI symbols, 677,952 B arena)');
+  return headerText;
+}
 
 // =========================================================================
 // MAIN ANIMATION & REFRESH LOOP (240 Hz Clock Synchronization)
@@ -5840,6 +6012,7 @@ if (typeof window !== 'undefined') {
   window.exportTelemetryJSON = exportTelemetryJSON;
   window.exportTracksCSV = exportTracksCSV;
   window.exportCompositePNG = exportCompositePNG;
+  window.exportCHeader = exportCHeader;
   window.handleFile = handleFile;
 }
 

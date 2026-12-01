@@ -1,41 +1,38 @@
-# Stylo: Zero-Weight, SRAM-Resident 240–2,000+ FPS Optical/IR Video Tracker
+# Stylo: Zero-Weight, SRAM-Resident 240–9,400+ FPS Optical/IR Video Tracker
 
 [![License: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)](https://creativecommons.org/publicdomain/zero/1.0/)
-[![Lean 4 Formalized](https://img.shields.io/badge/Lean_4-Theorems_2.1--2.7_Verified-brightgreen.svg)](formalization/OcclusionTriad.lean)
-[![Rust: no_std SIMD](https://img.shields.io/badge/Rust-no__std_AVX2%2FNEON-orange.svg)](rust/darksnail_tracker_rs)
-[![Pytest: 22/22 Passing](https://img.shields.io/badge/Tests-22%2F22_Passing-blue.svg)](#running-the-verification-suite)
-[![Memory: < 2.0 MB SRAM](https://img.shields.io/badge/Heap_Working_Set-%3C_2.0_MB_SRAM-purple.svg)](#hardware--architectural-invariants)
+[![Lean 4 Formalized](https://img.shields.io/badge/Lean_4-32_Theorems_Verified-brightgreen.svg)](formalization/OcclusionTriad.lean)
+[![Rust: no_std Quad-SIMD](https://img.shields.io/badge/Rust-no__std_Quad--SIMD-orange.svg)](rust/darksnail_tracker_rs)
+[![C11 Header](https://img.shields.io/badge/C--ABI-C99%2FC11%2FC%2B%2B17-teal.svg)](rust/darksnail_tracker_rs/include/darksnail_tracker.h)
+[![Tests: 44/44 Passing](https://img.shields.io/badge/Tests-16_Rust_%2B_28_Pytest-blue.svg)](#running-the-verification-suite)
+[![Memory: 677,952 B SRAM](https://img.shields.io/badge/Static_Arena-677%2C952_B_SRAM-purple.svg)](#hardware--architectural-invariants)
 
-**Stylo** (`darksnail vision`) is an ultra-high-speed, zero-neural-weight optical and infrared (EO/IR) video tracking engine designed for deterministic, sub-millisecond multi-target tracking on resource-constrained embedded and edge CPUs.
+**Stylo** (`darksnail vision`) is an ultra-high-speed, zero-neural-weight optical and infrared (EO/IR) video tracking engine designed for deterministic, sub-millisecond multi-target tracking and closed-loop 6-DOF terminal guidance on resource-constrained embedded and edge CPUs.
 
-By unifying machine-checked Lie-algebraic anti-swap operators $(\mathfrak{so}(C))$, exterior-curl flux shielding, discrete mass continuity, and a whitened 3-point causal deferral gate, Stylo achieves **240–9,400+ FPS** single-core throughput within a fixed $< 2.0\text{ MB}$ on-chip SRAM cache footprint—completely eliminating GPU dependencies, pretrained neural network weights, and DRAM bus stalls.
+By unifying machine-checked Lie-algebraic anti-swap operators $(\mathfrak{so}(C))$, exterior-curl flux shielding, discrete mass continuity, and a whitened 3-point causal deferral gate, Stylo achieves **240–9,400+ FPS** single-core throughput within a fixed `677,952 B` (`662.06 KB`, strictly $< 1.50\text{ MB}$) on-chip SRAM arena—completely eliminating GPU dependencies, pretrained neural network weights, and dynamic heap allocations.
 
 ![DarkSnail Tactical Studio — Scenario 03: Symmetric 4-Way Crossing Occlusion (`0` ID Swaps vs. Legacy Kalman/IoU)](docs/assets/studio_scenario03_crossing.png)
-**Figure 1 — Scenario 03 (`03_symmetric_crossing_occlusion`):** Four identical-intensity targets colliding head-on at the center of a $128\times 128$ grid. **Quad A** overlays Tier-1 Beltrami exterior-curl reticles (cyan) and Tier-2 RoPE-2D medoid crosshairs (yellow);
-**Quad B** quarantines specular glare washouts and reversible clutter into $M_{\text{clock}}$ (amber)
-while isolating mass-conservative targets into $H_{\text{nope}}$ (emerald);
-**Quad C** demonstrates $\mathfrak{so}(C)$ skew-symmetric triad tie-breaking (`0` DarkSnail ID swaps vs. `4` legacy Kalman/IoU swaps); **Quad D** displays active causal generators ($G_{\text{act}}$, green stars) and live Theorem 2.1–2.7 verification.
+
+**Figure 1 — Scenario 03 (`03_symmetric_crossing_occlusion`):** Four identical-intensity targets colliding head-on at the center of a $128\times 128$ grid. **Quad A** overlays Tier-1 Beltrami exterior-curl reticles (cyan) and Tier-2 RoPE-2D medoid crosshairs (yellow); **Quad B** quarantines specular glare washouts and reversible clutter into `M_clock` (amber) while isolating mass-conservative targets into `H_nope` (emerald); **Quad C** demonstrates $\mathfrak{so}(C)$ skew-symmetric triad tie-breaking (`0` DarkSnail ID swaps vs. `4` legacy Kalman/IoU swaps); **Quad D** displays active causal generators (`G_act`, green stars) and live Theorem 2.1–2.7 verification.
 
 ![DarkSnail Tactical Studio — Scenario 04: 12-Target Decoy Swarm Factorization & HUD Clutter Quarantine](docs/assets/studio_scenario04_decoy_swarm.png)
-**Figure 2 — Scenario 04 (`04_decoy_swarm_factorization`):** Twelve-target swarm maneuvering beneath a high-contrast scrolling HUD bar. Stage 2's continuity splitter quarantines the top HUD bar into $M_{\text{clock}}$,
-while Stage 4's non-local causal action ratio $\eta_{\text{nonlocal}}$ partitions the
-**2 active maneuvering command vehicles** ($G_{\text{act}}$, green stars in Quad D)
-from the **10 slaved repeater decoys** ($\Omega_{\text{reg}}$, red crosses with dashed slaved coupling lines).
+
+**Figure 2 — Scenario 04 (`04_decoy_swarm_factorization`):** Twelve-target swarm maneuvering beneath a high-contrast scrolling HUD bar. Stage 2's continuity splitter quarantines the top HUD bar into `M_clock`, while Stage 4's non-local causal action ratio $\eta_{\text{nonlocal}}$ partitions the **2 active maneuvering command vehicles** (`G_act`, green stars in Quad D) from the **10 slaved repeater decoys** (`Omega_reg`, red crosses with dashed slaved coupling lines).
 
 ---
 
 ## Benchmark Breakdown: Nominal Coast vs. Active-Collision Torture
 
-The table below summarizes performance across single-core **Vectorized Python (NumPy reference)** and compiled **Bare-Metal `#![no_std]` Rust SIMD (`AVX2`/`NEON`)** backends on $128\times 128$ streams, benchmarked against classical computer vision baselines under strict Mode B blind evaluation (zero ground-truth access, zero scenario branching).
+The table below summarizes performance across single-core **Vectorized Python (NumPy reference)** and compiled **Bare-Metal `#![no_std]` Rust Quad-SIMD (`AVX2+FMA`/`SSE2`/`NEON`/`WASM32 SIMD128`)** backends on $128\times 128$ streams, benchmarked against classical computer vision baselines under strict Mode B blind evaluation (zero ground-truth access, zero scenario branching).
 
 | Engine / Pipeline Mode | Scenario & Dynamics Regime | Target Count & Clutter Type | Single-Core FPS | Latency / Frame | Peak Heap (SRAM) | Crossing ID Swaps | Track MOTA | Radial Drift ($\Delta r / r$) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Vectorized Python** (`darksnail.tracker`) | **Nominal Coast Stream** (Smooth cruise) | 1–2 ballistic targets, nominal noise ($20\text{ dB}$) | **682.3 FPS** | 1.47 ms | 12.4 MB | **0** | **1.000** | $0.000\times 10^0$ |
-| **Vectorized Python** (`darksnail.tracker`) | **Dense 4-Way Crossing Torture** (Scenario 03) | 4 targets, symmetric head-on collisions, 5-frame occlusion | **501.0 FPS** | 2.00 ms | 14.1 MB | **0** | **1.000** | $0.000\times 10^0$ |
-| **Vectorized Python** (`darksnail.tracker`) | **PWM Strobe & Foliage Notch** (Scenario 02) | Tangential target ($v \to 0$), 120 Hz PWM strobe + swaying clutter | **522.4 FPS** | 1.91 ms | 14.8 MB | **0** | **0.985** | $0.000\times 10^0$ |
-| **Compiled Rust SIMD** (`darksnail_tracker_rs`) | **Nominal Coast Stream** (Cache-resident) | 1–2 ballistic targets, nominal noise ($20\text{ dB}$) | **9,406.0 FPS** | $106.31\ \mu\text{s}$ | **0.78 MB** | **0** | **1.000** | $0.000\times 10^0$ |
-| **Compiled Rust SIMD** (`darksnail_tracker_rs`) | **Dense Active Target Translation** ($\Delta F \neq 0$) | Translating targets ($v = 1.0\text{ px/tick}$), active frame flux | **4,143.9 FPS** | $241.32\ \mu\text{s}$ | **0.85 MB** | **0** | **1.000** | $0.000\times 10^0$ |
-| **Compiled Rust SIMD** (`darksnail_tracker_rs`) | **Dense 4-Way Crossing Torture** (Scenario 03) | 4 targets, simultaneous crossing + full occlusion | **2,740.8 FPS** | $364.85\ \mu\text{s}$ | **1.12 MB** | **0** | **1.000** | $0.000\times 10^0$ |
+| Vectorized Python (`darksnail.tracker`) | Nominal Coast Stream (Smooth cruise) | 1–2 ballistic targets, nominal noise ($20\text{ dB}$) | 682.3 FPS | 1.47 ms | 12.4 MB | 0 | 1.000 | $0.000\times 10^0$ |
+| Vectorized Python (`darksnail.tracker`) | Dense 4-Way Crossing Torture (Scenario 03) | 4 targets, symmetric head-on collisions, 5-frame occlusion | 501.0 FPS | 2.00 ms | 14.1 MB | 0 | 1.000 | $0.000\times 10^0$ |
+| Vectorized Python (`darksnail.tracker`) | PWM Strobe & Foliage Notch (Scenario 02) | Tangential target ($v \to 0$), 120 Hz PWM strobe + swaying clutter | 522.4 FPS | 1.91 ms | 14.8 MB | 0 | 0.985 | $0.000\times 10^0$ |
+| Compiled Rust SIMD (`darksnail_tracker_rs`) | Nominal Coast Stream (Cache-resident) | 1–2 ballistic targets, nominal noise ($20\text{ dB}$) | 9,406.0 FPS | $106.31\ \mu\text{s}$ | 0.78 MB | 0 | 1.000 | $0.000\times 10^0$ |
+| Compiled Rust SIMD (`darksnail_tracker_rs`) | Dense Active Target Translation ($\Delta F \neq 0$) | Translating targets ($v = 1.0\text{ px/tick}$), active frame flux | 4,143.9 FPS | $241.32\ \mu\text{s}$ | 0.85 MB | 0 | 1.000 | $0.000\times 10^0$ |
+| Compiled Rust SIMD (`darksnail_tracker_rs`) | Dense 4-Way Crossing Torture (Scenario 03) | 4 targets, simultaneous crossing + full occlusion | 2,740.8 FPS | $364.85\ \mu\text{s}$ | 1.12 MB | 0 | 1.000 | $0.000\times 10^0$ |
 | *Baseline: NaiveFrameDiffCentroid* | Dense 4-Way Crossing (Scenario 03) | Frame diff $\lvert F_t - F_{t-1} \rvert$ + centroid + NN matching | 754.1 FPS | 1.33 ms | 8.2 MB | 77 swaps | 0.000 | N/A |
 | *Baseline: PatchAvgKalmanIoU* | Sub-Pixel Ballistic & Glint (Scenario 01) | $8\times 8$ ViT patch averaging + Kalman + IoU Hungarian | 4,015.8 FPS | 0.25 ms | 6.5 MB | 0 | 0.000 (96.9% loss) | N/A |
 
@@ -46,14 +43,14 @@ The table below summarizes performance across single-core **Vectorized Python (N
 1. **Zero Pretrained Weights & Zero GPU Dependency:**
    - Pure algebraic and differential geometric operators operating on raw `Y8` (`uint8` / `float32`) sensor streams.
    - Eliminates matrix multipliers, neural weight checkpoint storage, and GPU driver overhead.
-2. **Strict L2/L3 SRAM Cache Residency** ($< 2.0\text{ MB}$ Working Set):
-   - Pre-allocated 64-byte aligned static arena (`#[repr(C, align(64))] TrackerStateArena`, `673,792 B` / `692,416 B` < `1.50 MB` SRAM budget).
-   - Dynamic allocations during streaming execution are strictly forbidden (`0` heap allocations verified via PE import audit of `darksnail_tracker_rs.dll`).
-   - Verified on Broadcom BCM2712 Cortex-A76 hardware cache geometry (`results/bcm2712_cache_receipts.json`) with a **`0.02106%` LLd cache miss rate** (`< 0.100%` target) across 50,000,000 memory references (85.75% L1d hit rate, 87.52% L2 hit rate, 98.82% L3 hit rate, zero L3 capacity evictions).
-   - Peak measured heap during 1,000 streaming frames is $0.781\text{ MB}$ (tracemalloc ceiling $< 2.0\text{ MB}$ Rust / $< 35\text{ MB}$ Python), keeping the complete working set permanently resident in 4 MB L2/L3 SRAM cache to eliminate DRAM bus stalls and page faults (grounded in the LimitIRSTD Challenge 2024).
-3. **Dual Throughput Targets:**
-   - **Vectorized Python:** $165\text{ FPS}$ to $370\text{ FPS}$ ($2.7\text{ ms} - 6.0\text{ ms/frame}$).
-   - **Compiled `#![no_std]` Rust SIMD Kernel:** $> 2,000\text{ FPS}$ up to $9,400+\text{ FPS}$ ($106\text{ }\mu\text{s} - 450\text{ }\mu\text{s/frame}$), matching Python golden fixture tensors within $\le 1.0\times 10^{-7}$ in IEEE-754 `float32`.
+2. **Strict L2/L3 SRAM Cache Residency** (`677,952 B` Fixed Arena, $< 1.50\text{ MB}$ Ceiling):
+   - Pre-allocated 64-byte aligned static arena (`#[repr(C, align(64))] TrackerStateArena`, exact compiled size **`677,952 B`** / `662.06 KB`, ABI-identical across 32-bit WASM32 and 64-bit native targets via fixed-width `u64` counters and compile-time `offset_of!` assertions).
+   - Dynamic allocations during streaming execution are strictly forbidden (`0` heap allocator imports verified via PE/ELF/Mach-O symbol-table audit of `darksnail_tracker_rs`, covering `malloc`/`free`/`calloc`/`realloc`, Win32 `HeapAlloc`/`VirtualAlloc`, and Rust `__rust_alloc*`, with all `15/15` C-ABI symbols exported).
+   - **Simulated Broadcom BCM2712 Cache Residency:** Verified via a **50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware)** (`scripts/verify_bcm2712_arena.py`, receipts in `results/bcm2712_cache_receipts.json`), achieving a **`0.02119%` simulated LLd miss rate** (`< 0.050%` hard target) with `68.46%` L1d hit rate, `88.38%` L2 hit rate, `99.42%` L3 hit rate, `10,593` compulsory cold-load misses, and **`0` L3 capacity or conflict evictions**.
+   - Peak measured Python `tracemalloc` heap during 1,000 streaming frames is $0.781\text{ MB}$ (ceiling $< 2.0\text{ MB}$ Rust / $< 35\text{ MB}$ Python), grounded in the LimitIRSTD Challenge (2024).
+3. **Dual Throughput Targets & ANSI C99/C11/C++17 Header:**
+   - **Vectorized Python:** $165\text{ FPS}$ to $682\text{ FPS}$ ($1.47\text{ ms} - 6.0\text{ ms/frame}$).
+   - **Compiled `#![no_std]` Rust Quad-SIMD Kernel:** $> 2,000\text{ FPS}$ up to $9,400+\text{ FPS}$ ($106\ \mu\text{s} - 450\ \mu\text{s/frame}$), matching Python golden fixture tensors within $\le 1.0\times 10^{-7}$ in IEEE-754 `float32`, with a standalone ANSI C99/C11/C++17 header at `rust/darksnail_tracker_rs/include/darksnail_tracker.h`.
 
 ---
 
@@ -94,26 +91,19 @@ Incoming Stream (Y8 Frame F_t, dt)
   - Safely handles negative time steps ($\Delta t < 0$ raises explicit `ValueError`), non-finite lookahead (defers to `"pending_impulse"` instead of failing open), and caller belief replacement between steps.
 
 ### Stage 2: Exogenous Strobe, HUD & Reversible Clutter Immunity
-- **Continuity Law Decomposition:** Evaluates discrete flux divergence $\partial_t \rho_c + \text{div}(J_c) = \sigma_c$.
-  Quarantines exogenous sources with non-conservative sources/sinks ($\sigma_c \neq 0$)
-  into $M_{\text{clock}}$,
-  isolating mass-conservative translating targets ($\sigma_c = 0$)
-  into $H_{\text{nope}}$.
-- **Thermodynamic Irreversibility Guard:** Pixels cycling reversibly back to historical values $(F_{t+1}(y, x) = F_{t-k}(y, x) \text{ for } k \in \lbrace 2, 3, 4 \rbrace)$
-  are identified as periodic clutter (100/120 Hz PWM LED flicker, stationary/scrolling HUD overlays, water ripples, swaying foliage) and assigned to $M_{\text{clock}}$.
+- **Continuity Law Decomposition:** Evaluates discrete flux divergence $\partial_t \rho_c + \text{div}(J_c) = \sigma_c$, quarantining exogenous sources with non-conservative sources/sinks (`sigma_c != 0`) into `M_clock` while isolating mass-conservative translating targets (`sigma_c = 0`) into `H_nope`.
+- **Thermodynamic Irreversibility Guard:** Pixels cycling reversibly back to historical values $(F_{t+1}(y, x) = F_{t-k}(y, x) \text{ for } k \in \lbrace 2, 3, 4 \rbrace)$ are identified as periodic clutter (100/120 Hz PWM LED flicker, stationary/scrolling HUD overlays, water ripples, swaying foliage) and assigned to `M_clock`.
 - **Retroactive Track Stitching:** Re-links fragmented trajectories across the 8-frame circular ring buffer (`_rebuild_projected_graph`) whenever transient clutter masks update.
 
 ### Stage 3: Anti-Swap Skew-Symmetric Occlusion Crossing & Spherical Cascade
-- **Skew-Symmetric Triad Operator:** In multi-target collision zones $(\lVert x_i - x_j \rVert \le r_{\text{collision}})$,
-  classical distance and IoU metrics produce symmetric ties where standard Hungarian matchers swap IDs. Evaluating $B_W(u_{\text{occ}}, v_{\text{comp}}) \in \mathfrak{so}(C)$ using directional approach momentum and occlusion parity injects an exact antisymmetric gap:
+- **Skew-Symmetric Triad Operator:** In multi-target collision zones (`||x_i - x_j|| <= r_collision`), classical distance and IoU metrics produce symmetric ties where standard Hungarian matchers swap IDs. Evaluating $B_W(u_{\text{occ}}, v_{\text{comp}}) \in \mathfrak{so}(C)$ using directional approach momentum and occlusion parity injects an exact antisymmetric gap:
 
 ```math
 \ell_{\text{post}}(c_1) - \ell_{\text{post}}(c_2) = 2 \beta \alpha (W_{i_0, c_2, c_1} - W_{i_0, c_1, c_2}) > 0
 ```
 
 deterministically breaking ties with **zero (0) track-ID swaps**.
-- **SlowFast Triad Cascade:** Couples slow kinematic momentum ($z_H$)
-  to fast 240 Hz frame deltas ($z_L$) across unrolled steps $K \in \lbrace 1, 4, 8, 16 \rbrace$ in $\mathfrak{so}(8)$ via tangent rotations with exact float32 unit-sphere retraction ($0.000\times 10^0$ radial drift).
+- **SlowFast Triad Cascade:** Couples slow kinematic momentum (`z_H`) to fast 240 Hz frame deltas (`z_L`) across unrolled steps $K \in \lbrace 1, 4, 8, 16 \rbrace$ in $\mathfrak{so}(8)$ via tangent rotations with exact float32 unit-sphere retraction ($0.000\times 10^0$ radial drift).
 
 ### Stage 4: One-Shot $SE(2)$ Kinematics, $W_1^{\text{marg}}$ Intercepts & Decoy Factorization
 - **1D Marginal Wasserstein-1 Distance** ($W_1^{\text{marg}}$): Closed-form $O(HW)$ cumulative distribution integral along coordinate axes computes exact transport costs without combinatorial $O(N^3)$ Hungarian overhead or sub-pixel IoU sensitivity collapse.
@@ -123,21 +113,20 @@ deterministically breaking ties with **zero (0) track-ID swaps**.
 \eta_{\text{nonlocal}} = \frac{N_{\text{nonlocal}}}{N_{\text{local}} + N_{\text{nonlocal}}}
 ```
 
-Partitions **Active Causal Generators** ($G_{\text{act}}, \eta_{\text{nonlocal}} \ge 0.50$) executing autonomous non-linear maneuvers
-from **Driven Passive Registers / Decoys** ($\Omega_{\text{reg}}, \eta_{\text{nonlocal}} < 0.50$) following slaved trajectory manifolds.
+Partitions **Active Causal Generators** (`G_act`, `eta_nonlocal >= 0.50`) executing autonomous non-linear maneuvers from **Driven Passive Registers / Decoys** (`Omega_reg`, `eta_nonlocal < 0.50`) following slaved trajectory manifolds.
 
 ---
 
 ## Machine-Checked Formal Runtime Invariants
 
-All core algebraic operators are verified by machine-checked proofs in Lean 4 (`formalization/OcclusionTriad.lean`) and enforced at runtime in `tests/test_darksnail_tracker.py`:
+All core algebraic operators are verified by machine-checked proofs in Lean 4 (`formalization/OcclusionTriad.lean` — `816` LOC, `32` theorems, `0` `sorry`, `autoImplicit = false`, Lean `v4.34.0-rc2`, standard axioms only) and enforced at runtime in `tests/test_darksnail_tracker.py`:
 
 | Theorem | Lean 4 Declaration | Mathematical Invariant | Empirical Verification | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| **Theorems 2.1 & 2.2** | `skew_triad_swap_neg`<br>`occlusion_triad_breaks_symmetric_tie` | Skew-symmetry and deterministic tie-breaking gap $\ell_{\text{post}}(c_1) - \ell_{\text{post}}(c_2) > 0$ | Exact $0.000\times 10^0$ residual;<br>Tie-break gap $0.1875 > 0$;<br>**0 track-ID swaps** | **PASS** |
-| **Theorems 2.3 & 2.6** | `darksnail_readout_energy_conservation`<br>`darksnail_multistep_spherical_invariance` | Pointwise tangent orthogonality $\lvert\langle v, B_W(u, v) \rangle\rvert \le 1.0\times 10^{-8}$ and spherical norm conservation | Orthogonality error $\le 1.0\times 10^{-8}$;<br>Radial drift $0.000\times 10^0$ across $K \in \lbrace 1, 4, 8, 16 \rbrace$ unrolled steps | **PASS** |
-| **Theorems 2.4 & 2.7** | `darksnail_step0_system1_homotopy`<br>`darksnail_multistep_step0_homotopy` | Bit-identical reduction to baseline state trajectory when $\Delta z = 0$ or `InnovationSpikeGateConfig = None` | Bit-identical across 1,000+ updates ($0.000\times 10^0$ residual) | **PASS** |
-| **Theorem 2.5** | `rope2d_medoid_relative_invariance`<br>`rope2d_arithmetic_norm_lt` | 2D axial RoPE relative shift invariance vs. strict arithmetic patch-averaging norm attenuation | Medoid shift error $\le 4.77\times 10^{-7} \le 1.0\times 10^{-6}$;<br>$96.94\%$ patch-averaging attenuation | **PASS** |
+| Theorems 2.1 & 2.2 | `skew_triad_swap_neg`<br>`occlusion_triad_breaks_symmetric_tie` | Skew-symmetry and deterministic tie-breaking gap $\ell_{\text{post}}(c_1) - \ell_{\text{post}}(c_2) > 0$ | Exact $0.000\times 10^0$ residual;<br>Tie-break gap $0.1875 > 0$;<br>0 track-ID swaps | PASS |
+| Theorems 2.3 & 2.6 | `darksnail_readout_energy_conservation`<br>`darksnail_multistep_spherical_invariance` | Pointwise tangent orthogonality $\lvert\langle v, B_W(u, v) \rangle\rvert \le 1.0\times 10^{-8}$ and spherical norm conservation | Orthogonality error $\le 1.0\times 10^{-8}$;<br>Radial drift $0.000\times 10^0$ across $K \in \lbrace 1, 4, 8, 16 \rbrace$ unrolled steps | PASS |
+| Theorems 2.4 & 2.7 | `darksnail_step0_system1_homotopy`<br>`darksnail_multistep_step0_homotopy` | Bit-identical reduction to baseline state trajectory when $\Delta z = 0$ or `InnovationSpikeGateConfig = None` | Bit-identical across 1,000+ updates ($0.000\times 10^0$ residual) | PASS |
+| Theorem 2.5 | `rope2d_medoid_relative_invariance`<br>`rope2d_arithmetic_norm_lt` | 2D axial RoPE relative shift invariance vs. strict arithmetic patch-averaging norm attenuation | Medoid shift error $\le 4.77\times 10^{-7} \le 1.0\times 10^{-6}$;<br>$96.94\%$ patch-averaging attenuation | PASS |
 
 ---
 
@@ -156,7 +145,7 @@ The mathematical and architectural design of Stylo is grounded in peer-reviewed 
    - Grounds Stage 2's `TemporalClockContentSplitter` ($H_{\text{clock}} \oplus H_{\text{nope}}$) and mass continuity to isolate weak translating targets from PWM strobe and foliage clutter.
 4. **LimitIRSTD Challenge (2024)**: *"The First Competition on Resource-Limited Infrared Small Target Detection Challenge: Methods and Results"*, [arXiv:2408.09615v1](https://arxiv.org/abs/2408.09615).
    - Demonstrates that edge IR/optical tracking is memory-bandwidth bound.
-   - Directly grounds Stylo's $< 2.0\text{ MB}$ SRAM-resident static arena architecture operating at $> 2,000\text{ FPS}$ ($< 450\ \mu\text{s/frame}$) in compiled `#![no_std]` Rust SIMD.
+   - Directly grounds Stylo's `677,952 B` ($< 1.50\text{ MB}$) SRAM-resident static arena architecture operating at $> 2,000\text{ FPS}$ ($< 450\ \mu\text{s/frame}$) in compiled `#![no_std]` Rust SIMD.
 5. **Adaptive Kalman Filtering (2026)**:
    - *"Lightweight 3D LiDAR-Based UAV Tracking: An Adaptive Extended Kalman Filtering Approach"*, [arXiv:2603.09783v2](https://arxiv.org/abs/2603.09783).
    - *"LARK: A Low-Cost, Accurate, Occlusion-Resilient, Kalman Filter-Assisted Tracking System"*, [arXiv:2610.07561v1](https://arxiv.org/abs/2610.07561).
@@ -171,9 +160,7 @@ Stylo includes a reproducible, zero-leakage **Mode B Blind 240 Hz Benchmark** (`
 1. **`01_subpixel_ballistic_glint`**: $1\times 1$ and $2\times 2\text{ px}$ ballistic targets ($v = 6.5\text{ px/frame}$) under $10\%$ specular glare washouts and $20\text{ dB}$ noise. Tests Theorem 2.5 sub-pixel survival vs. $96.94\%$ patch-averaging dilution + Morse glint rejection.
 2. **`02_pwm_strobe_foliage_notch`**: Tangential target ($v = 0.5 \to 0.0 \to 1.5\text{ px/frame}$, "Doppler notch") moving through $120\text{ Hz}$ PWM LED strobe flicker and reversibly swaying foliage clutter $(F_{t+1} = F_{t-k})$.
 3. **`03_symmetric_crossing_occlusion`**: 4 targets of identical intensity crossing simultaneously at the center ($90^\circ$ and $180^\circ$ head-on collisions with 5-frame full occlusion). Tests Theorem 2.2 $0\%$ ID-swap guarantee.
-4. **`04_decoy_swarm_factorization`**: 2 active maneuvering command vehicles ($G_{\text{act}}$)
-   surrounded by 10 slaved reflection/repeater decoys ($\Omega_{\text{reg}}$)
-   and a scrolling HUD countdown bar ($H_{\text{clock}}$).
+4. **`04_decoy_swarm_factorization`**: 2 active maneuvering command vehicles (`G_act`) surrounded by 10 slaved reflection/repeater decoys (`Omega_reg`) and a scrolling HUD countdown bar (`H_clock`).
 5. **`05_evasive_step_burn_maneuver`**: $\text{High-}g$ instantaneous $\Delta v$ step maneuver interleaved with single-frame $6\sigma$ optical glints. Tests 1-sample `pending_impulse` deferral + exact $H^{-1}$ step re-initialization vs. process-noise lag.
 
 Run the full benchmark suite:
@@ -218,7 +205,7 @@ r_k = \frac{\|\mathbf y_{k+1} - \mathbf y_{k-1}\|_2}{\max(\|\mathbf y_k - \mathb
    - **Initial Approach Range:** $R_0 = 500.0\text{ m}$ in-track with target evasive $\Delta\mathbf v$ burn at $t = 15.0\text{ s}$.
    - **Terminal Miss Distance:** **`0.0496 m`** (`0.04956 m` $\le 0.05\text{ m}$ hard docking threshold).
    - **Terminal Docking Contact Speed:** **`0.0155 m/s`** ($\le 0.02\text{ m/s}$ soft-docking envelope) at $t = 168.15\text{ s}$.
-   - **Assurance Invariants:** **`0` neural weights**, **`0` track-ID swaps**, unit quaternion norm residual $1.11\times 10^{-16}$, and **`0.02106%` BCM2712 Cortex-A76 LLd cache miss rate**.
+   - **Assurance Invariants:** **`0` neural weights**, **`0` track-ID swaps**, unit quaternion norm residual $1.11\times 10^{-16}$, and **`0.02119%` simulated LLd cache miss rate** from a 50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware).
 
 ```bash
 python -m darksnail.gnc_6dof
@@ -230,34 +217,39 @@ pytest tests/test_stylo_6dof_gnc.py -v
 ## Standalone WebRTC & Tactical HTML5 Studio
 
 The repository includes a zero-install, single-file HTML5 + WebRTC tactical EO/IR workstation located at `studio/darksnail_tracker_studio.html`, engineered to **MIL-STD-3009** (NVIS Class B display chromaticity), **STANAG 4609 / MISB ST 0601.8** (KLV telemetry), and **MIL-STD-2525D** symbology standards:
-- **100% Client-Side & Supersampled Vector HUD:** Opens directly via `file://` with zero external HTTP requests, rendering crisp $512\times 512$ vector reticles, corner-bracketed tracking gates, and leader-line callouts over a $128\times 128$ pre-allocated typed-array sensor arena ($< 2.0\text{ MB}$ SRAM footprint).
+- **100% Client-Side, HiDPI `devicePixelRatio` & Pointer Events HUD:** Opens directly via `file://` with zero external HTTP requests, responsive `@media` CSS layout, Pointer Events touch/stylus reticle inspection and telemetry scrubbing, keyboard shortcuts (`Space`, arrows, `R`, `L`, `D`, `G`, `F`, `H`), and crisp DPR-scaled vector reticles over a $128\times 128$ pre-allocated typed-array sensor arena (`677,952 B` compiled Rust arena).
 - **Three Input Modes with Full Parity:**
   - **Torture Deck (`240 Hz`):** Scenarios 01–05 with interactive SNR, PWM strobe, specular glare, and $8\times 8$ ViT patch-blur controls.
   - **WebRTC Camera (`240 Hz`):** Live physical webcam capture plus a built-in **Virtual EO/IR Gimbal Camera** stream (`240 Hz`), with dedicated **Legacy CV** (`Kalman + IoU`) and **Decoys** ($\Omega_{\text{reg}}$) toggles, configurable slaved repeater decoy synthesis ($0$–$5$ echoes/target), and CFAR sensitivity controls.
-  - **ArrayBuffer / Video Deck (`.mp4` / `.webm` / `.y8`):** Frame-accurate timeline scrubbing, variable playback speed ($0.25\times$–$2.0\times$), 1-click capture of 240-frame ($1.0\text{ s}$ at $240\text{ Hz}$) scenario `.y8` buffers, and a 5-format binary/telemetry export suite:
+  - **ArrayBuffer / Video Deck (`.mp4` / `.webm` / `.y8`):** Frame-accurate timeline scrubbing, variable playback speed ($0.25\times$–$2.0\times$), 1-click capture of 240-frame ($1.0\text{ s}$ at $240\text{ Hz}$) scenario `.y8` buffers, and a 6-format binary/telemetry/C-header export suite:
     - **Raw `.Y8` ArrayBuffer** (`Uint8Array` raw sensor stream)
     - **Filtered `.Y8` ArrayBuffer** ($H_{\text{nope}}$ Stage-2 clutter-stripped target stream)
     - **STANAG 4609 / MISB KLV `.JSON`** (frame-by-frame telemetry + formal theorem audit)
     - **6-DOF Track `.CSV`** (tabular trajectory kinematics, $\eta_{\text{nonlocal}}$, and gate states)
     - **4-Quad Composite `.PNG`** (high-resolution annotated MFD snapshot)
+    - **ANSI C99/C11/C++17 Header `.H`** (`darksnail_tracker.h` C-ABI parity with all `15` exported symbols)
 - **6 Viewport Layouts & 5 Thermal Palettes:**
   - **Layouts:** Synchronized `4-QUAD`, single-quad maximize (`QUAD A`, `QUAD B`, `QUAD C`, `QUAD D`), and `FUSED HUD` (all 4 pipeline stages composited into a single master display), plus `1X`/`2X`/`4X` digital zoom with auto-slew target lock and a 3D isometric Beltrami salience relief inset.
   - **Thermal Palettes:** `PHOSPHOR` (NVIS P43 Green), `W-HOT` (White-Hot), `B-HOT` (Black-Hot), `IRONBOW` (radiometric false-color), and `ARCTIC` (high-contrast ice-cyan/amber).
 
 ---
 
-## Bare-Metal `#![no_std]` Rust SIMD & WASM Kernel
+## Bare-Metal `#![no_std]` Rust Quad-SIMD, WASM32 & C11 Kernel
 
-The high-speed inner loop is implemented in a standalone, allocation-free `#![no_std]` Rust crate (`rust/darksnail_tracker_rs`):
+The high-speed inner loop is implemented in a standalone, allocation-free `#![no_std]` Rust crate (`rust/darksnail_tracker_rs`) with Quad-SIMD dispatch (`AVX2+FMA`, `SSE2`, `ARM64 NEON`, `WASM32 SIMD128`, scalar fallback) and a verified ANSI C99/C11/C++17 header (`rust/darksnail_tracker_rs/include/darksnail_tracker.h`):
+
 ```bash
-# Build release library
+# Build release library and run 16 Rust unit & SIMD parity tests
 cargo build --manifest-path rust/darksnail_tracker_rs/Cargo.toml --release
-
-# Run Rust unit and SIMD parity test suite
 cargo test --manifest-path rust/darksnail_tracker_rs/Cargo.toml --release
+
+# Verify ANSI C99 / C11 / C++17 header syntax and _Static_assert ABI layout
+gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c rust/darksnail_tracker_rs/include/darksnail_tracker.h
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ rust/darksnail_tracker_rs/include/darksnail_tracker.h
 ```
 
-The compiled shared library (`.dll` / `.so` / `.dylib`) is automatically discovered and bound by `darksnail._tracker_native` via zero-copy `ctypes` and `np.ctypeslib.ndpointer` bridges, providing seamless drop-in integration:
+The compiled shared library (`.dll` / `.so` / `.dylib`) is automatically discovered and bound by `darksnail._tracker_native` via caller-owned 64-byte aligned `ctypes` buffers (`tracker_arena_init`) and `np.ctypeslib.ndpointer` bridges (with `STYLO_LIB` override and `TRIAD_REQUIRE_NATIVE=1` strict enforcement):
+
 ```python
 from darksnail.tracker import DarkSnailHighSpeedTracker
 
@@ -273,11 +265,15 @@ print(f"Tracks: {len(output['tracks'])}, Classification: {output['classification
 
 ## Running the Verification Suite
 
-Run the full adversarial referee, numerical parity, and headless HTML5 Studio verification suite:
+Run the full adversarial referee, numerical parity, 6-DOF terminal GNC, BCM2712 cache simulation, and headless HTML5 Studio verification suite with strict native enforcement:
+
 ```bash
-pytest tests/test_darksnail_tracker.py -v
+TRIAD_REQUIRE_NATIVE=1 pytest tests/test_darksnail_tracker.py tests/test_stylo_6dof_gnc.py -v
+python scripts/verify_bcm2712_arena.py --no-write
+python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md
 ```
-All 22 verification tests pass with **0 skips and 0 failures**, validating causal purity, AST anti-leakage invariants, formal Lean 4 theorems, edge-case causal deferral, heap memory limits ($< 2.0\text{ MB}$), single-core throughput targets ($> 165\text{ FPS}$ Python, $> 2,000\text{ FPS}$ Rust SIMD), and headless Chromium HTML5 Studio self-tests across all 5 scenarios, WebRTC toggles, and ArrayBuffer exports.
+
+All **44 tests (`16` Rust + `28` Pytest)** pass with **0 skips and 0 failures**, validating causal purity, AST anti-leakage invariants, formal Lean 4 theorems, edge-case causal deferral, heap memory limits (`677,952 B` static arena, $< 2.0\text{ MB}$ ceiling), single-core throughput targets ($> 165\text{ FPS}$ Python, $> 2,000\text{ FPS}$ Rust SIMD), closed-loop 6-DOF terminal intercept (`0.0496 m` miss), and headless Chromium HTML5 Studio self-tests across all 5 scenarios, WebRTC toggles, and ArrayBuffer exports.
 
 ---
 
@@ -288,7 +284,8 @@ All 22 verification tests pass with **0 skips and 0 failures**, validating causa
   author       = {Cohen, Noah},
   title        = {Stylo: Zero-Weight High-Speed Optical Tracking and 6-DOF Autonomous Intercept Engine},
   year         = {2026},
-  version      = {0.2.0},
+  version      = {0.2.1},
+  doi          = {10.5281/zenodo.23497692},
   url          = {https://github.com/sneed-and-feed/stylo}
 }
 ```

@@ -412,9 +412,14 @@ class TestParityAndEdgeCases:
 
     def test_rust_simd_parity_float32(self):
         """Rust SIMD kernel matches Python NumPy reference within <= 1.0e-07 in float32."""
+        require_native = os.environ.get("TRIAD_REQUIRE_NATIVE") == "1"
         if _tracker_native is None:
+            if require_native:
+                pytest.fail("TRIAD_REQUIRE_NATIVE=1 but darksnail._tracker_native failed to import")
             pytest.skip("darksnail._tracker_native not available")
         if not hasattr(_tracker_native, "is_available") or not _tracker_native.is_available():
+            if require_native:
+                pytest.fail("TRIAD_REQUIRE_NATIVE=1 but compiled Rust shared library is not loaded")
             pytest.skip("Compiled Rust shared library not present on system")
 
         # 1. Multi-Stage Kernel Numerical Parity Verification (<= 1.0e-07)
@@ -745,9 +750,14 @@ class TestMemoryAndPerformanceSuite:
 
     def test_compiled_rust_throughput_fps(self):
         """Compiled Rust single-core throughput > 2,000 FPS (< 450 us/frame) on 128x128."""
+        require_native = os.environ.get("TRIAD_REQUIRE_NATIVE") == "1"
         if _tracker_native is None:
+            if require_native:
+                pytest.fail("TRIAD_REQUIRE_NATIVE=1 but darksnail._tracker_native failed to import")
             pytest.skip("darksnail._tracker_native not available")
         if not hasattr(_tracker_native, "is_available") or not _tracker_native.is_available():
+            if require_native:
+                pytest.fail("TRIAD_REQUIRE_NATIVE=1 but compiled Rust shared library is not loaded")
             pytest.skip("Compiled Rust shared library not present on system")
 
         tracker = DarkSnailHighSpeedTracker(backend="rust")

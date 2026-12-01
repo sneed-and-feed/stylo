@@ -2,8 +2,9 @@
 
 **Zero-Weight, SRAM-Resident 240--9,400+ FPS Optical/IR Video Tracker & Autonomous 6-DOF Spacecraft Terminal GNC**  
 **License:** CC0-1.0 Public Domain  
-**Formal Verification:** `formalization/OcclusionTriad.lean` (Theorems 2.1--2.7, 0 `sorry`)  
-**Compliance Standard:** Strict GitHub-Flavored Markdown (GFM) and KaTeX (all 21 rules verified)
+**Formal Verification:** `formalization/OcclusionTriad.lean` (`816` LOC, `32` theorems, `0` `sorry`, Lean `v4.34.0-rc2`)  
+**C-ABI Header:** `rust/darksnail_tracker_rs/include/darksnail_tracker.h` (`15` C-ABI exports, ANSI C99/C11/C++17)  
+**Compliance Standard:** Strict GitHub-Flavored Markdown (GFM) and KaTeX (all 22 rules verified)
 
 ---
 
@@ -12,8 +13,8 @@
 Stylo (`darksnail.tracker`, `darksnail.gnc_6dof`, and `rust/darksnail_tracker_rs`) unifies deterministic sub-millisecond optical/IR multi-target tracking with closed-loop 6-DOF spacecraft Rendezvous and Proximity Operations (RPO) terminal guidance:
 
 - **Zero Neural Weights & Zero GPU Dependency:** Pure differential-geometric, optimal-transport, and Lie-algebraic operators operating directly on `Y8` (`uint8` / `float32`) focal-plane streams and 6-DOF kinematic states.
-- **Static `#![no_std]` Rust Arena (`TrackerStateArena`):** Pre-allocated 64-byte aligned arena (`673,792 B` / `692,416 B`, strictly $< 1.50\text{ MB}$ SRAM ceiling) with **`0` dynamic heap allocations** during streaming execution (`darksnail_tracker_rs.dll` PE symbol audit verified).
-- **Broadcom BCM2712 Cortex-A76 Hardware Cache Assurance:** Verified via 50,000,000 memory references on Raspberry Pi 5 Cortex-A76 cache geometry (`64 KB` L1d, `512 KB` L2, `4.0 MB` L3), achieving a **`0.02106%` LLd cache miss rate** (`< 0.100%` hard limit) with `85.75%` L1d hit rate, `87.52%` L2 hit rate, `98.82%` L3 hit rate, and zero L3 capacity evictions.
+- **Static `#![no_std]` Rust Arena (`TrackerStateArena`):** Pre-allocated 64-byte aligned arena (**`677,952 B`** / `662.06 KB`, strictly $< 1.50\text{ MB}$ SRAM ceiling, ABI-identical across 32-bit WASM32 and 64-bit targets via fixed-width `u64` counters and compile-time `offset_of!` assertions) with **`0` dynamic heap allocations** during streaming execution (PE/ELF/Mach-O symbol-table audit verified across `15/15` C-ABI exports).
+- **Simulated Broadcom BCM2712 Cache Residency:** Verified via a **50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware)** (`64 KB` L1d, `512 KB` L2, `2.0 MB` shared L3, `results/bcm2712_cache_receipts.json`), achieving a **`0.02119%` simulated LLd cache miss rate** (`< 0.050%` hard limit) with `68.46%` L1d hit rate, `88.38%` L2 hit rate, `99.42%` L3 hit rate, `10,593` compulsory cold-load misses, and **`0` L3 capacity or conflict evictions**.
 - **Closed-Loop 6-DOF Optical Terminal GNC (`darksnail/gnc_6dof.py`):** Couples pixel-plane bearing innovations and the 1-sample `pending_impulse` discrete Morse glint gate into 6-DOF Hill-Clohessy-Wiltshire (HCW) True Proportional Navigation and unit-quaternion PD attitude control, achieving **`0.0496 m` terminal intercept miss distance** ($\le 0.05\text{ m}$), **`0.0155 m/s` soft-docking contact speed**, **`0` track-ID swaps**, and **`0` neural weights**.
 
 ---
@@ -116,23 +117,29 @@ r_k = \frac{\|\mathbf y_{k+1} - \mathbf y_{k-1}\|_2}{\max(\|\mathbf y_k - \mathb
 | Metric | Target Requirement | Verified Receipt | Status |
 | :--- | :--- | :--- | :---: |
 | Initial Range ($R_0$) | $500.0\text{ m}$ in-track | `500.0 m` | PASS |
-| **Terminal Miss Distance** | $\le 0.05\text{ m}$ ($5\text{ cm}$) | **`0.04956 m`** (`0.0496 m`) | **PASS** |
-| **Terminal Docking Speed** | $\le 0.05\text{ m/s}$ | **`0.01553 m/s`** | **PASS** |
-| **Docking Contact Time** | $\le 180.0\text{ s}$ | `168.15 s` (`3,364` steps) | **PASS** |
-| **Track-ID Swaps** | `0` swaps | **`0` swaps** | **PASS** |
-| **Neural Weights** | `0` weights | **`0` weights** | **PASS** |
-| **Quaternion Norm Residual** | $\le 1.0\times 10^{-12}$ | **`1.11e-16`** | **PASS** |
-| **BCM2712 LLd Cache Miss Rate** | $< 0.100\%$ | **`0.02106%`** (`0` heap allocs) | **PASS** |
+| Terminal Miss Distance | $\le 0.05\text{ m}$ ($5\text{ cm}$) | `0.04956 m` (`0.0496 m`) | PASS |
+| Terminal Docking Speed | $\le 0.05\text{ m/s}$ | `0.01553 m/s` | PASS |
+| Docking Contact Time | $\le 180.0\text{ s}$ | `168.15 s` (`3,364` steps) | PASS |
+| Track-ID Swaps | `0` swaps | `0` swaps | PASS |
+| Neural Weights | `0` weights | `0` weights | PASS |
+| Quaternion Norm Residual | $\le 1.0\times 10^{-12}$ | `1.11e-16` | PASS |
+| Simulated BCM2712 LLd Miss Rate (50M-ref sim) | $< 0.050\%$ | `0.02119%` (`0` heap allocs, `0` L3 evictions) | PASS |
 
 ---
 
 ## 4. Static `#![no_std]` Rust Arena Memory Layout (`TrackerStateArena`)
 
-The bare-metal Rust crate (`rust/darksnail_tracker_rs/src/lib.rs`) allocates its entire working set in a single 64-byte aligned static structure:
+The bare-metal Rust crate (`rust/darksnail_tracker_rs/src/lib.rs`, C99/C11/C++17 header `rust/darksnail_tracker_rs/include/darksnail_tracker.h`) allocates its entire working set in a single 64-byte aligned static structure with compile-time `offset_of!` and `_Static_assert` verification across both 32-bit WASM32 and 64-bit targets:
 
-- **8-frame circular ring buffer (`128x128 f32`):** `524,288 B`
-- **Beltrami exterior-curl salience map (`128x128 f32`):** `65,536 B`
-- **Clock, nope, and reversible clutter bitmasks:** `49,152 B`
-- **Historical color and persistence maps:** `32,768 B`
-- **RoPE-2D medoid slots and 6-DOF EKF belief tracks:** `2,048 B`
-- **Total Static Arena Size:** `673,792 B` (`658.00 KB`, strictly $< 1.50\text{ MB}$ SRAM budget), zero dynamic heap allocations (`malloc`/`calloc`/`realloc` absent from binary import table).
+| Field Partition | Byte Offset | Size (Bytes) | Role |
+| :--- | :---: | :---: | :--- |
+| `ring_buffer` (`8 x 128 x 128 f32`) | `0` | `524,288` | 8-frame circular history ring |
+| `ring_head`, `ring_count` (`u64`) | `524,288` | `16` | Fixed-width ring indices |
+| `medoids` (`24 x MedoidSlot`) + `num_medoids` | `524,304` | `488` | Sub-pixel RoPE-2D medoids |
+| `pending_belief` + `tracks` (`25 x StateBelief`) | `524,792` | `5,600` | 6-DOF EKF beliefs & Morse gates |
+| `cascade_registers` (`8 x f32`) | `530,392` | `32` | `so(8)` spherical cascade scratch |
+| `salience_map` (`128 x 128 f32`) | `530,424` | `65,536` | Beltrami exterior-curl salience |
+| `clock_mask`, `nope_mask`, `reversible_mask` | `595,960` | `49,152` | Stage-2 clutter/motion bitmasks |
+| `last_changed_color` (`128 x 128 i16`) | `645,112` | `32,768` | Persistence history map |
+| `next_track_id`, `frame_idx`, 64B tail pad | `677,880` | `72` | Track ID & monotonic frame counter |
+| **Total `TrackerStateArena` (`align(64)`)** | **`0..677,952`** | **`677,952`** | **`662.06 KB` (`< 1.50 MB` ceiling)** |

@@ -8,7 +8,7 @@
     "license": "CC0-1.0 Universal Public Domain",
     "audit_standard": "ORIGINAL_REQUEST.md \u00a7 R5 / Mode B Blind Numerical Audit",
     "integrity_mode": "development",
-    "python_environment": "C:\\Users\\x\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"
+    "python_environment": "python3.12"
   },
   "literature_grounding": {
     "subpixel_iou_degeneracy_and_wasserstein_geometry": {
