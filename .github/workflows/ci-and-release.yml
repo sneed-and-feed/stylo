@@ -92,6 +92,48 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ rust/darksnail_tracker_rs/include/darksnail_tracker.h
         shell: bash
 
+  rust-miri-and-pbt:
+    name: Rust Tier 1 Verification (Miri 0-UB & PBT Invariants)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust nightly toolchain with Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/darksnail_tracker_rs
+          prefix-key: "v1-miri"
+
+      - name: Ensure Miri Component & Sysroot
+        run: |
+          rustup +nightly component add miri rust-src
+          cargo +nightly miri setup
+        shell: bash
+
+      - name: Run Property-Based Invariant Suite (Debug)
+        working-directory: rust/darksnail_tracker_rs
+        run: |
+          cargo +nightly test --test pbt_invariants --verbose
+        shell: bash
+
+      - name: Run Miri Undefined Behavior Audit (Lib Unit Tests)
+        working-directory: rust/darksnail_tracker_rs
+        run: |
+          cargo +nightly miri test --lib --verbose
+        shell: bash
+
+      - name: Run Miri Undefined Behavior Audit (PBT Invariants)
+        working-directory: rust/darksnail_tracker_rs
+        run: |
+          cargo +nightly miri test --test pbt_invariants --verbose
+        shell: bash
+
   test-matrix:
     name: Rust C-ABI, Pytest (Native Required), GNC & BCM2712 Sim (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
