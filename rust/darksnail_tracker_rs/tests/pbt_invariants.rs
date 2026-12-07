@@ -1224,10 +1224,13 @@ proptest! {
 /// `NaN`/`Inf` inputs, and full `tracker_arena_new` / `reset` / `free` lifecycle under Miri.
 #[test]
 fn ffi_defensive_null_alignment_bounds_overlap_and_nan_guards() {
-    let mut raw_bytes = [0u8; 256];
-    let unaligned_f32 = unsafe { raw_bytes.as_mut_ptr().add(1) as *mut f32 };
-    let unaligned_i32 = unsafe { raw_bytes.as_mut_ptr().add(1) as *mut i32 };
-    let unaligned_arena = unsafe { raw_bytes.as_mut_ptr().add(1) as *mut TrackerStateArena };
+    #[repr(align(64))]
+    struct AlignedScratch([u8; 256]);
+    let mut raw_bytes = AlignedScratch([0u8; 256]);
+    let unaligned_base = unsafe { raw_bytes.0.as_mut_ptr().add(1) };
+    let unaligned_f32 = unaligned_base as *mut f32;
+    let unaligned_i32 = unaligned_base as *mut i32;
+    let unaligned_arena = unaligned_base as *mut TrackerStateArena;
 
     // 1. compute_spatial_mad_floor_256_c: null, unaligned, zero, overflow
     unsafe {

@@ -1580,8 +1580,10 @@ mod tests {
     fn test_arena_layout_and_init_guards() {
         assert_eq!(unsafe { tracker_get_arena_size_bytes() }, 677_952);
         assert_eq!(unsafe { tracker_arena_init(core::ptr::null_mut()) }, -1);
-        let mut unaligned = [0u8; 64];
-        let bad_ptr = unsafe { unaligned.as_mut_ptr().add(1) as *mut TrackerStateArena };
+        #[repr(align(64))]
+        struct AlignedScratch([u8; 64]);
+        let mut unaligned = AlignedScratch([0u8; 64]);
+        let bad_ptr = unsafe { unaligned.0.as_mut_ptr().add(1) as *mut TrackerStateArena };
         assert_eq!(unsafe { tracker_arena_init(bad_ptr) }, -1);
 
         let mut arena = alloc_arena_boxed();
