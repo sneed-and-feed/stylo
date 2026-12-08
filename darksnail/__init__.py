@@ -10,7 +10,7 @@ Exports the core mathematical and tracking modules:
 - `arc3`: `TemporalClockContentSplitter`, `compute_marginal_wasserstein1_distance`
 """
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 from .arc3 import (
     TemporalClockContentSplitter,

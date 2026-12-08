@@ -3,13 +3,14 @@
 [![License: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)](https://creativecommons.org/publicdomain/zero/1.0/)
 [![Lean 4 Formalized](https://img.shields.io/badge/Lean_4-32_Theorems_Verified-brightgreen.svg)](formalization/OcclusionTriad.lean)
 [![Rust: no_std Quad-SIMD](https://img.shields.io/badge/Rust-no__std_Quad--SIMD-orange.svg)](rust/darksnail_tracker_rs)
+[![Tier 1 Verified](https://img.shields.io/badge/Tier_1-Miri_0_UB_%7C_21_PBT_%7C_6%2F6_Mutants-00c853.svg?style=flat-square)](rust/darksnail_tracker_rs/tests/pbt_invariants.rs)
 [![C11 Header](https://img.shields.io/badge/C--ABI-C99%2FC11%2FC%2B%2B17-teal.svg)](rust/darksnail_tracker_rs/include/darksnail_tracker.h)
-[![Tests: 44/44 Passing](https://img.shields.io/badge/Tests-16_Rust_%2B_28_Pytest-blue.svg)](#running-the-verification-suite)
+[![Tests: 65/65 Passing](https://img.shields.io/badge/Tests-16_lib_%2B_21_PBT_%2B_28_Pytest-blue.svg)](#running-the-verification-suite)
 [![Memory: 677,952 B SRAM](https://img.shields.io/badge/Static_Arena-677%2C952_B_SRAM-purple.svg)](#hardware--architectural-invariants)
 
 **Stylo** (`darksnail vision`) is an ultra-high-speed, zero-neural-weight optical and infrared (EO/IR) video tracking engine designed for deterministic, sub-millisecond multi-target tracking and closed-loop 6-DOF terminal guidance on resource-constrained embedded and edge CPUs.
 
-By unifying machine-checked Lie-algebraic anti-swap operators $(\mathfrak{so}(C))$, exterior-curl flux shielding, discrete mass continuity, and a whitened 3-point causal deferral gate, Stylo achieves **240–9,400+ FPS** single-core throughput within a fixed `677,952 B` (`662.06 KB`, strictly $< 1.50\text{ MB}$) on-chip SRAM arena—completely eliminating GPU dependencies, pretrained neural network weights, and dynamic heap allocations.
+By unifying machine-checked Lie-algebraic anti-swap operators $(\mathfrak{so}(C))$, exterior-curl flux shielding, discrete mass continuity, and a whitened 3-point causal deferral gate, Stylo achieves **240–9,400+ FPS** single-core throughput within a fixed `677,952 B` (`662.06 KB`, strictly $< 1.50\text{ MB}$) on-chip SRAM arena—backed by Tier 1 Rust assurance (`#![forbid(unsafe_code)]` `src/safe_core.rs`, isolated `src/simd.rs`, thin defensive C-ABI shims in `src/lib.rs`, `16` lib + `21` Lean-theorem PBT tests, Miri `0` UB, `6/6` mutation kill rate, and a parallel `rust-miri-and-pbt` CI gate)—completely eliminating GPU dependencies, pretrained neural network weights, and dynamic heap allocations.
 
 ![DarkSnail Tactical Studio — Scenario 03: Symmetric 4-Way Crossing Occlusion (`0` ID Swaps vs. Legacy Kalman/IoU)](docs/assets/studio_scenario03_crossing.png)
 
@@ -234,14 +235,21 @@ The repository includes a zero-install, single-file HTML5 + WebRTC tactical EO/I
 
 ---
 
-## Bare-Metal `#![no_std]` Rust Quad-SIMD, WASM32 & C11 Kernel
+## Bare-Metal `#![no_std]` Tier-1 Rust Quad-SIMD, WASM32 & C11 Kernel
 
-The high-speed inner loop is implemented in a standalone, allocation-free `#![no_std]` Rust crate (`rust/darksnail_tracker_rs`) with Quad-SIMD dispatch (`AVX2+FMA`, `SSE2`, `ARM64 NEON`, `WASM32 SIMD128`, scalar fallback) and a verified ANSI C99/C11/C++17 header (`rust/darksnail_tracker_rs/include/darksnail_tracker.h`):
+The high-speed inner loop is implemented in a standalone, zero-runtime-dependency `#![no_std]` Rust crate (`rust/darksnail_tracker_rs`) structured for Tier 1 formal assurance:
+- **`src/safe_core.rs`** (`#![forbid(unsafe_code)]`): Pure safe-Rust tracker core, Beltrami curl, RoPE-2D medoids, continuity splitter, Morse gate, and $\mathfrak{so}(8)$ triad cascade.
+- **`src/simd.rs`**: Isolated Quad-SIMD leaf kernels (`AVX2+FMA`, `SSE2`, `ARM64 NEON`, `WASM32 SIMD128`, scalar fallback).
+- **`src/lib.rs`**: `677,952 B` 64-byte aligned `TrackerStateArena` and thin defensive 15-symbol C-ABI shims matching the ANSI C99/C11/C++17 header (`rust/darksnail_tracker_rs/include/darksnail_tracker.h`).
+- **`tests/pbt_invariants.rs`**: `21` Lean-theorem and C-ABI property tests verified with Miri (`0` UB), `6/6` (`100%`) mutation audit kill rate, and a parallel `rust-miri-and-pbt` CI gate (`.github/workflows/ci-and-release.yml`).
 
 ```bash
-# Build release library and run 16 Rust unit & SIMD parity tests
-cargo build --manifest-path rust/darksnail_tracker_rs/Cargo.toml --release
+# Run 16 Rust lib + 21 Lean-theorem PBT tests, Miri 0-UB, release build & WASM32 check
 cargo test --manifest-path rust/darksnail_tracker_rs/Cargo.toml --release
+cargo +nightly miri test --manifest-path rust/darksnail_tracker_rs/Cargo.toml --lib
+cargo +nightly miri test --manifest-path rust/darksnail_tracker_rs/Cargo.toml --test pbt_invariants
+cargo build --manifest-path rust/darksnail_tracker_rs/Cargo.toml --no-default-features --release
+cargo check --manifest-path rust/darksnail_tracker_rs/Cargo.toml --target wasm32-unknown-unknown --no-default-features
 
 # Verify ANSI C99 / C11 / C++17 header syntax and _Static_assert ABI layout
 gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c rust/darksnail_tracker_rs/include/darksnail_tracker.h
@@ -273,7 +281,7 @@ python scripts/verify_bcm2712_arena.py --no-write
 python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md
 ```
 
-All **44 tests (`16` Rust + `28` Pytest)** pass with **0 skips and 0 failures**, validating causal purity, AST anti-leakage invariants, formal Lean 4 theorems, edge-case causal deferral, heap memory limits (`677,952 B` static arena, $< 2.0\text{ MB}$ ceiling), single-core throughput targets ($> 165\text{ FPS}$ Python, $> 2,000\text{ FPS}$ Rust SIMD), closed-loop 6-DOF terminal intercept (`0.0496 m` miss), and headless Chromium HTML5 Studio self-tests across all 5 scenarios, WebRTC toggles, and ArrayBuffer exports.
+All **65 tests (`16` Rust lib + `21` Rust PBT + `28` Pytest)** pass with **0 skips and 0 failures** (`0` Miri UB, `6/6` mutants killed), validating causal purity, AST anti-leakage invariants, formal Lean 4 theorems, edge-case causal deferral, heap memory limits (`677,952 B` static arena, $< 2.0\text{ MB}$ ceiling), single-core throughput targets ($> 165\text{ FPS}$ Python, $> 2,000\text{ FPS}$ Rust SIMD), closed-loop 6-DOF terminal intercept (`0.0496 m` miss), and headless Chromium HTML5 Studio self-tests across all 5 scenarios, WebRTC toggles, and ArrayBuffer exports.
 
 ---
 
@@ -284,7 +292,7 @@ All **44 tests (`16` Rust + `28` Pytest)** pass with **0 skips and 0 failures**,
   author       = {Cohen, Noah},
   title        = {Stylo: Zero-Weight High-Speed Optical Tracking and 6-DOF Autonomous Intercept Engine},
   year         = {2026},
-  version      = {0.2.1},
+  version      = {0.2.2},
   doi          = {10.5281/zenodo.23497692},
   url          = {https://github.com/sneed-and-feed/stylo}
 }

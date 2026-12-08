@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stylo"
-version = "0.2.1"
+version = "0.2.2"
 description = "Zero-Weight, SRAM-Resident 240-9,400+ FPS Optical/IR Video Tracker & Autonomous 6-DOF Spacecraft Terminal GNC"
 authors = [{ name = "Noah Cohen" }]
 readme = "README.md"
