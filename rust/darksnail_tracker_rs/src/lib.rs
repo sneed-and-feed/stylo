@@ -1672,4 +1672,89 @@ mod tests {
         assert_eq!(fast_sqrt(-1.0), 0.0);
         assert!(fast_ln(f32::NAN).is_nan());
     }
+
+    #[test]
+    fn test_kalman_covariance_symmetry_under_glint_drops() {
+        let mut state = [10.0f32, 20.0, 1.5, -0.75, 0.25, -0.1];
+        let mut cov = [0.0f32; 36];
+        cov[0] = 2.0;
+        cov[7] = 2.0;
+        cov[14] = 10.0;
+        cov[21] = 10.0;
+        cov[28] = 100.0;
+        cov[35] = 100.0;
+        // Inject intentional slight off-diagonal perturbation to confirm recovery
+        cov[2] = 0.15;
+        cov[12] = 0.12;
+
+        let mut gate_state = CLASSIFICATION_NOMINAL;
+        let mut pending = [0.0f32; 6];
+        let dt = 1.0f32 / 60.0;
+
+        for step in 0..500usize {
+            let t = step as f32 * dt;
+            let nominal_meas = [
+                10.0 + 1.5 * t + 0.125 * t * t,
+                20.0 - 0.75 * t - 0.05 * t * t,
+                1.5 + 0.25 * t,
+                -0.75 - 0.1 * t,
+                0.25,
+                -0.1,
+            ];
+            let meas = if step % 7 == 3 {
+                // Single-sample optical glint spike -> triggers pending_impulse open-loop drop
+                [
+                    nominal_meas[0] + 60.0,
+                    nominal_meas[1] - 45.0,
+                    nominal_meas[2],
+                    nominal_meas[3],
+                    nominal_meas[4],
+                    nominal_meas[5],
+                ]
+            } else {
+                nominal_meas
+            };
+
+            let cls = safe_core::innovation_spike_gate_step_f32(
+                &mut state,
+                &mut cov,
+                &meas,
+                None,
+                None,
+                dt,
+                &mut gate_state,
+                Some(&mut pending),
+            )
+            .expect("innovation gate step failed");
+            assert!(
+                cls == CLASSIFICATION_NOMINAL
+                    || cls == CLASSIFICATION_PENDING_IMPULSE
+                    || cls == CLASSIFICATION_GLINT_REJECTED
+                    || cls == CLASSIFICATION_STEP_MANEUVER
+            );
+
+            for i in 0..6 {
+                assert!(
+                    cov[i * 6 + i].is_finite() && cov[i * 6 + i] >= 0.0,
+                    "step {} diagonal cov[{},{}] invalid: {}",
+                    step,
+                    i,
+                    i,
+                    cov[i * 6 + i]
+                );
+                for j in (i + 1)..6 {
+                    assert_eq!(
+                        cov[i * 6 + j],
+                        cov[j * 6 + i],
+                        "step {} asymmetric covariance at ({},{}): {} != {}",
+                        step,
+                        i,
+                        j,
+                        cov[i * 6 + j],
+                        cov[j * 6 + i]
+                    );
+                }
+            }
+        }
+    }
 }

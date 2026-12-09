@@ -58,11 +58,18 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from darksnail.tracker import (
-    DarkSnailHighSpeedTracker,
-    InnovationSpikeGateConfig,
-    TrackerConfig,
-)
+try:
+    from .tracker import (
+        DarkSnailHighSpeedTracker,
+        InnovationSpikeGateConfig,
+        TrackerConfig,
+    )
+except ImportError:
+    from darksnail.tracker import (
+        DarkSnailHighSpeedTracker,
+        InnovationSpikeGateConfig,
+        TrackerConfig,
+    )
 
 # ==============================================================================
 # Verified Literature Citations
@@ -1162,7 +1169,10 @@ def run_coast_vs_active_collision_breakdown(
     """
     has_rust = False
     try:
-        from darksnail import _tracker_native
+        try:
+            from . import _tracker_native
+        except ImportError:
+            from darksnail import _tracker_native
         if hasattr(_tracker_native, "NATIVE_LIBRARY_AVAILABLE") and _tracker_native.NATIVE_LIBRARY_AVAILABLE:
             has_rust = True
         elif hasattr(_tracker_native, "is_available") and _tracker_native.is_available():
@@ -1545,7 +1555,10 @@ def run_benchmark(
     # Check native Rust availability
     has_rust_native = False
     try:
-        from darksnail import _tracker_native
+        try:
+            from . import _tracker_native
+        except ImportError:
+            from darksnail import _tracker_native
         if hasattr(_tracker_native, "NATIVE_LIBRARY_AVAILABLE") and _tracker_native.NATIVE_LIBRARY_AVAILABLE:
             has_rust_native = True
         elif hasattr(_tracker_native, "is_available") and _tracker_native.is_available():

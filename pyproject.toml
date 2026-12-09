@@ -12,15 +12,23 @@ requires-python = ">=3.10"
 license = "CC0-1.0"
 license-files = ["LICENSE"]
 dependencies = [
-    "torch",
     "numpy",
-    "scipy",
-    "safetensors",
 ]
 
 [project.optional-dependencies]
+scipy = [
+    "scipy",
+]
+llm = [
+    "torch",
+    "safetensors",
+    "scipy",
+]
 dev = [
     "pytest>=7.0.0",
+    "scipy",
+    "torch",
+    "safetensors",
 ]
 
 [project.urls]
@@ -28,12 +36,12 @@ Homepage = "https://github.com/sneed-and-feed/stylo"
 Repository = "https://github.com/sneed-and-feed/stylo"
 DOI = "https://doi.org/10.5281/zenodo.23497692"
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["darksnail*", "llama_surgery*", "ultrametric*"]
+[tool.setuptools]
+packages = ["stylo"]
+package-dir = {"stylo" = "darksnail"}
 
 [tool.setuptools.package-data]
-darksnail = ["py.typed"]
+stylo = ["py.typed"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

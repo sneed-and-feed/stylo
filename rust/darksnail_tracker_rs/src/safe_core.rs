@@ -1032,6 +1032,20 @@ pub fn skew_symmetric_triad_operator_f32(
 // ============================================================================
 
 #[inline]
+fn symmetrize_3x3(cov: &mut [f32; 9]) {
+    for r_i in 0..3 {
+        if cov[r_i * 3 + r_i] < 0.0 {
+            cov[r_i * 3 + r_i] = 0.0;
+        }
+        for c_j in (r_i + 1)..3 {
+            let sym = 0.5f32 * (cov[r_i * 3 + c_j] + cov[c_j * 3 + r_i]);
+            cov[r_i * 3 + c_j] = sym;
+            cov[c_j * 3 + r_i] = sym;
+        }
+    }
+}
+
+#[inline]
 fn kalman_update_3x3(
     state: &mut [f32; 3],
     cov: &mut [f32; 9],
@@ -1039,10 +1053,10 @@ fn kalman_update_3x3(
     r: &[f32; 3],
 ) {
     let s00 = cov[0] + r[0];
-    let s01 = cov[1];
-    let s02 = cov[2];
+    let s01 = 0.5f32 * (cov[1] + cov[3]);
+    let s02 = 0.5f32 * (cov[2] + cov[6]);
     let s11 = cov[4] + r[1];
-    let s12 = cov[5];
+    let s12 = 0.5f32 * (cov[5] + cov[7]);
     let s22 = cov[8] + r[2];
 
     let c00 = s11 * s22 - s12 * s12;
@@ -1056,6 +1070,7 @@ fn kalman_update_3x3(
             state[i] += k_i * innov[i];
             cov[i * 3 + i] *= 1.0 - k_i;
         }
+        symmetrize_3x3(cov);
         return;
     }
     let inv_det = 1.0f32 / det;
@@ -1094,6 +1109,9 @@ fn kalman_update_3x3(
             new_cov[r_i * 3 + c_j] = sum;
         }
     }
+    // Enforce explicit P = 0.5 * (P + P^T) symmetrization to eliminate f32 asymmetric drift
+    // across long intermittent glint-drop sequences.
+    symmetrize_3x3(&mut new_cov);
     *cov = new_cov;
 }
 
@@ -1283,6 +1301,17 @@ pub fn innovation_spike_gate_step_f32(
                 sum += q_scale;
             }
             p_minus[i * 6 + j] = sum;
+        }
+    }
+    // Enforce exact prior symmetry P_minus = 0.5 * (P_minus + P_minus^T) before open-loop drop or update
+    for i in 0..6 {
+        if p_minus[i * 6 + i] < 0.0 {
+            p_minus[i * 6 + i] = 0.0;
+        }
+        for j in (i + 1)..6 {
+            let sym = 0.5f32 * (p_minus[i * 6 + j] + p_minus[j * 6 + i]);
+            p_minus[i * 6 + j] = sym;
+            p_minus[j * 6 + i] = sym;
         }
     }
 
